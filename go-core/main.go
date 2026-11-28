@@ -144,6 +144,7 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 			log.Printf("[ss] Payload SSH: Tidak dikirim")
 		}
 		dnsttCmd = exec.Command(m.dnsttBin, resolverFlag, resolverVal, "-type", m.dnsType, "-pubkey", m.pubkey, m.ns, freeAddr)
+		dnsttCmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 		dnsttCmd.Stdout = io.Discard
 		dnsttCmd.Stderr = io.Discard
 		if err := dnsttCmd.Start(); err != nil {
@@ -1050,6 +1051,7 @@ func main() {
 
 	if *xrayBin != "" && *xrayCfg != "" {
 		cmd := exec.Command(*xrayBin, "run", "-c", *xrayCfg)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
@@ -1236,6 +1238,7 @@ func main() {
 			defer tunFile.Close()
 
 			cmd := exec.Command(*tunBin, "--device", "fd://3", "--proxy", "socks5://"+*socksAddr, "--mtu", strconv.Itoa(*tunMtu), "--loglevel", "error")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 			cmd.ExtraFiles = []*os.File{tunFile}
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
