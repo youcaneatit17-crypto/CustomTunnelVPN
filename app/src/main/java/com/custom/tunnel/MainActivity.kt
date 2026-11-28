@@ -154,7 +154,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSearchApps: EditText
     private lateinit var lvInstalledApps: ListView
 
-    private val dnsTypes = arrayOf("NULL", "AUTO", "TXT")
+    private val dnsTypes = arrayOf("NULL", "AUTO", "TXT", "HTTPS")
     private val uiHandler = Handler(Looper.getMainLooper())
     private var logRenderPending = false
     private var currentNav = "beranda"
