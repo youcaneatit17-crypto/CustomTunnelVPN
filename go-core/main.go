@@ -1035,7 +1035,7 @@ func main() {
 	sshAddr := flag.String("ssh", "127.0.0.1:22", "SSH Host:Port")
 	user := flag.String("user", "", "SSH Username")
 	pass := flag.String("pass", "", "SSH Password")
-	sessions := flag.Int("sessions", 2, "Number of parallel SlowDNS+SSH sessions")
+	sessions := flag.Int("sessions", 4, "Number of parallel SlowDNS+SSH sessions")
 	socksAddr := flag.String("socks", "127.0.0.1:1080", "Local SOCKS5 listen address")
 	xrayBin := flag.String("xraybin", "", "Path to libxray.so")
 	xrayCfg := flag.String("xraycfg", "", "Path to Xray JSON config")
