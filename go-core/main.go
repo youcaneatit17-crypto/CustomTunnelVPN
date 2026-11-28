@@ -75,7 +75,7 @@ func (m *tunnelManager) isBusy() bool {
 		return false
 	}
 	last := m.lastTrafficNs.Load()
-	return last > 0 && time.Since(time.Unix(0, last)) < 4*time.Second
+	return last > 0 && time.Since(time.Unix(0, last)) < 30*time.Second
 }
 
 func (m *tunnelManager) getClient() *ssh.Client {
@@ -596,7 +596,7 @@ func relayBidirectional(localConn, remoteConn net.Conn, mgr *tunnelManager) {
 
 	go func() {
 		defer wg.Done()
-		buf := make([]byte, 65536)
+		buf := make([]byte, 262144)
 		_, _ = io.CopyBuffer(c2, c1, buf)
 		if cw, ok := remoteConn.(closeWriter); ok {
 			_ = cw.CloseWrite()
@@ -605,7 +605,7 @@ func relayBidirectional(localConn, remoteConn net.Conn, mgr *tunnelManager) {
 
 	go func() {
 		defer wg.Done()
-		buf := make([]byte, 65536)
+		buf := make([]byte, 262144)
 		_, _ = io.CopyBuffer(c1, c2, buf)
 		if cw, ok := localConn.(closeWriter); ok {
 			_ = cw.CloseWrite()
@@ -619,8 +619,8 @@ func handleSocksConn(clientConn net.Conn, mgr *tunnelManager, cache *dnsCache, d
 	defer clientConn.Close()
 	if tcpConn, ok := clientConn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true)
-		_ = tcpConn.SetReadBuffer(262144)
-		_ = tcpConn.SetWriteBuffer(262144)
+		_ = tcpConn.SetReadBuffer(2097152)
+		_ = tcpConn.SetWriteBuffer(2097152)
 	}
 
 	hdr := make([]byte, 2)
@@ -928,7 +928,7 @@ func dialWithPayloadProxy(sshAddr, proxyStr, payloadStr, sni string, timeout tim
 		return nil, fmt.Errorf("gagal koneksi ke %s: %w", dialTarget, err)
 	}
 	if tc, ok := rawConn.(*net.TCPConn); ok {
-		_ = tc.SetNoDelay(true); _ = tc.SetReadBuffer(262144); _ = tc.SetWriteBuffer(262144)
+		_ = tc.SetNoDelay(true); _ = tc.SetReadBuffer(2097152); _ = tc.SetWriteBuffer(2097152)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(45 * time.Second)
 	}
@@ -1185,7 +1185,7 @@ func main() {
 					stalledCount++
 				}
 
-				if stalledCount >= 2 {
+				if stalledCount >= 10 {
 					stalledCount = 0
 					mgr.refresh("Auto-Heal: jalur SlowDNS melambat, menyegarkan sesi...")
 				}
@@ -1194,7 +1194,7 @@ func main() {
 	}
 
 	cache := newDNSCache()
-	dialSem := make(chan struct{}, 128)
+	dialSem := make(chan struct{}, 1024)
 
 	var socksListener net.Listener
 	if mgr != nil {
