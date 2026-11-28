@@ -18,7 +18,8 @@ object V2RayConfigBuilder {
         rawInput: String,
         bugAddress: String = "",
         customHostSni: String = "",
-        socksPort: Int = 1080
+        socksPort: Int = 1080,
+        slowDnsBridgePort: Int = 0
     ): ParsedV2Ray {
         val trimmed = rawInput.trim()
         require(trimmed.isNotEmpty()) { "Link atau JSON V2Ray masih kosong" }
@@ -209,6 +210,20 @@ object V2RayConfigBuilder {
                     stream.optJSONObject("xhttpSettings")?.put("host", cleanHost)
                 }
             }
+        }
+        if (firstOutbound != null && slowDnsBridgePort > 0) {
+            val settings = firstOutbound.optJSONObject("settings")
+            settings?.optJSONArray("vnext")?.optJSONObject(0)?.apply {
+                put("address", "127.0.0.1")
+                put("port", slowDnsBridgePort)
+            }
+            settings?.optJSONArray("servers")?.optJSONObject(0)?.apply {
+                put("address", "127.0.0.1")
+                put("port", slowDnsBridgePort)
+            }
+            firstOutbound.put("streamSettings", JSONObject().put("network", "tcp").put("security", "none"))
+            fullConfig.remove("dns")
+            summary = "${firstOutbound.optString("protocol", "VLESS").uppercase()} • SlowDNS"
         }
         return ParsedV2Ray(remarks, summary, fullConfig.toString(2))
     }

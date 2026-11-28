@@ -1145,7 +1145,7 @@
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_input"
                                     android:fontFamily="monospace"
-                                    android:hint="Sesi (1-4)"
+                                    android:hint="Jumlah Sesi (1-16)"
                                     android:inputType="number"
                                     android:paddingHorizontal="12dp"
                                     android:singleLine="true"
@@ -1186,6 +1186,12 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:orientation="vertical">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:background="@drawable/bg_card" android:orientation="vertical" android:padding="14dp">
+<Button android:id="@+id/btnV2RaySlowDnsToggle" android:layout_width="match_parent" android:layout_height="40dp" android:backgroundTint="#161B24" android:text="Metode SlowDNS: Nonaktif (Ketuk untuk Aktifkan)" android:textAllCaps="false" android:textColor="#9CA3AF" android:textSize="12sp" />
+<LinearLayout android:id="@+id/layoutV2RaySlowDnsOpts" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="vertical" android:visibility="gone">
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:text="Jumlah Sesi SlowDNS (1-16)" android:textColor="#9CA3AF" android:textSize="11sp" />
+<EditText android:id="@+id/etV2RaySessions" android:layout_width="match_parent" android:layout_height="46dp" android:background="@drawable/bg_input" android:fontFamily="monospace" android:hint="6" android:inputType="number" android:paddingHorizontal="12dp" android:singleLine="true" android:textColor="#F3F4F6" android:textColorHint="#6B7280" android:textSize="13sp" />
+</LinearLayout></LinearLayout>
 
                             <!-- KARTU SERVER -->
                             <LinearLayout

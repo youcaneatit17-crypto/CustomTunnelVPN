@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var btnModeSingle: Button
     private lateinit var btnModeMulti: Button
+    private var v2SlowDns = false
     private lateinit var btnMethodPayload: Button
     private lateinit var btnMethodTls: Button
     private lateinit var btnMethodSlowDns: Button
@@ -246,7 +247,7 @@ class MainActivity : AppCompatActivity() {
             updateEditorChips()
         }
         btnModeMulti.setOnClickListener {
-            etSessions.setText("2")
+            val cur = etSessions.text.toString().trim().toIntOrNull() ?: 1; if (cur <= 1) etSessions.setText("6")
             updateEditorChips()
         }
         btnMethodPayload.setOnClickListener {
@@ -262,9 +263,8 @@ class MainActivity : AppCompatActivity() {
             updateEditorChips()
         }
         btnMethodSlowDns.setOnClickListener {
-            useSlowDnsFlag = true
-            usePayloadFlag = false
-            useTlsFlag = false
+            useSlowDnsFlag = !useSlowDnsFlag
+            if (useSlowDnsFlag) { usePayloadFlag = false; useTlsFlag = false }
             syncEditorMethodString()
             updateEditorChips()
         }
@@ -350,6 +350,12 @@ class MainActivity : AppCompatActivity() {
 
         btnModeSingle = findViewById(R.id.btnModeSingle)
         btnModeMulti = findViewById(R.id.btnModeMulti)
+        btnModeMulti.text = "Multi-Sesi"
+        etSessions.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateEditorChips() }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
         btnMethodPayload = findViewById(R.id.btnMethodPayload)
         btnMethodTls = findViewById(R.id.btnMethodTls)
         btnMethodSlowDns = findViewById(R.id.btnMethodSlowDns)
@@ -915,11 +921,21 @@ class MainActivity : AppCompatActivity() {
         popup.show()
     }
 
+    private fun updateV2RaySlowDnsUi() {
+        val btn = findViewById<Button>(R.id.btnV2RaySlowDnsToggle)
+        val box = findViewById<View>(R.id.layoutV2RaySlowDnsOpts)
+        btn.text = if (v2SlowDns) "✓ Metode SlowDNS: Aktif" else "Metode SlowDNS: Nonaktif (Ketuk untuk Aktifkan)"
+        btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (v2SlowDns) "#2C3545" else "#161B24"))
+        btn.setTextColor(if (v2SlowDns) Color.WHITE else Color.parseColor("#9CA3AF"))
+        box.visibility = if (v2SlowDns) View.VISIBLE else View.GONE
+        if (editorProtocol == "V2Ray") cardSlowDnsSection.visibility = if (v2SlowDns) View.VISIBLE else View.GONE
+    }
+
     private fun setV2RayEditorVisibility(isV2: Boolean) {
         (findViewById<View>(R.id.hdrCardMode).parent as View).visibility = if (isV2) View.GONE else View.VISIBLE
         cardPayloadSection.visibility = if (!isV2 && usePayloadFlag) View.VISIBLE else View.GONE
         cardTlsSection.visibility = if (!isV2 && useTlsFlag) View.VISIBLE else View.GONE
-        cardSlowDnsSection.visibility = if (!isV2 && useSlowDnsFlag) View.VISIBLE else View.GONE
+        cardSlowDnsSection.visibility = if (isV2) (if (v2SlowDns) View.VISIBLE else View.GONE) else (if (useSlowDnsFlag) View.VISIBLE else View.GONE)
         (findViewById<View>(R.id.hdrCardSsh).parent as View).visibility = if (isV2) View.GONE else View.VISIBLE
         findViewById<View>(R.id.layoutV2RayContainer).visibility = if (isV2) View.VISIBLE else View.GONE
     }
@@ -997,6 +1013,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnV2NetXhttp).setOnClickListener { v2Net = "xhttp"; refreshV2RayChips() }
         findViewById<Button>(R.id.btnV2NetGrpc).setOnClickListener { v2Net = "grpc"; refreshV2RayChips() }
         findViewById<Button>(R.id.btnV2RayTlsToggle).setOnClickListener { v2Tls = !v2Tls; refreshV2RayChips() }
+        findViewById<Button>(R.id.btnV2RaySlowDnsToggle).setOnClickListener { v2SlowDns = !v2SlowDns; updateV2RaySlowDnsUi() }
 
         val etJson = findViewById<EditText>(R.id.etV2RayJsonEditor)
         etJson.addTextChangedListener(object : android.text.TextWatcher {
@@ -1028,7 +1045,7 @@ class MainActivity : AppCompatActivity() {
                 formBox.visibility = View.GONE; jsonBox.visibility = View.VISIBLE; v2JsonMode = true
             } else {
                 try {
-                    fillV2RayForm(V2RayConfigBuilder.parseToEditable(etJson.text.toString()))
+                    fillV2RayForm(V2RayConfigBuilder.parseToEditable(etJson.text.toString())); updateV2RaySlowDnsUi()
                     jsonBox.visibility = View.GONE; formBox.visibility = View.VISIBLE; v2JsonMode = false
                 } catch (ex: Exception) { Toast.makeText(this, "JSON tidak valid: ${ex.message}", Toast.LENGTH_SHORT).show() }
             }
@@ -1041,10 +1058,16 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.layoutV2RayFormMode).visibility = View.VISIBLE
         findViewById<View>(R.id.layoutV2RayJsonMode).visibility = View.GONE
         if (profile == null) {
-            editingProfileId = null
+            editingProfileId = null; v2SlowDns = false
             etEditProfileName.setText("v2ray${getProfilesArray().length() + 1}")
+            spDnsType.setSelection(1); etDns.setText("8.8.8.8"); etNs.setText(""); etPubkey.setText("")
+            findViewById<EditText>(R.id.etV2RaySessions).setText("6")
             fillV2RayForm(V2RayConfigBuilder.EditableV2Ray())
         } else {
+            v2SlowDns = profile.optBoolean("useSlowDns", false) || profile.optString("method", "").contains("SlowDNS", ignoreCase = true)
+            spDnsType.setSelection(profile.optInt("dnsTypeIdx", 1).coerceIn(0, dnsTypes.lastIndex))
+            etDns.setText(profile.optString("dns", "8.8.8.8")); etNs.setText(profile.optString("ns", "")); etPubkey.setText(profile.optString("pubkey", ""))
+            findViewById<EditText>(R.id.etV2RaySessions).setText(profile.optString("sessions", "6"))
             editingProfileId = profile.optString("id")
             etEditProfileName.setText(profile.optString("name", "V2Ray"))
             val ed = runCatching {
@@ -1055,7 +1078,7 @@ class MainActivity : AppCompatActivity() {
             val jStr = V2RayConfigBuilder.buildOutboundJsonFromEditable(ed)
             findViewById<EditText>(R.id.etV2RayJsonEditor).setText(jStr); updateJsonLineNumbers(jStr)
         }
-        setV2RayEditorVisibility(true)
+        updateV2RaySlowDnsUi(); setV2RayEditorVisibility(true)
         switchNav("editor")
     }
 
@@ -1155,7 +1178,9 @@ class MainActivity : AppCompatActivity() {
                 val arr = getProfilesArray()
                 val id = editingProfileId ?: System.currentTimeMillis().toString()
                 val name = etEditProfileName.text.toString().trim().ifEmpty { parsed.remarks }
-                val obj = JSONObject().put("id", id).put("protocol", "V2Ray").put("name", name).put("method", parsed.summaryMethod).put("v2rayLink", finalJson).put("v2rayBug", "").put("v2rayHost", "")
+                val v2MethodStr = if (v2SlowDns) "${parsed.summaryMethod} + SlowDNS" else parsed.summaryMethod
+                val v2SessStr = (findViewById<EditText>(R.id.etV2RaySessions).text.toString().trim().toIntOrNull() ?: 6).coerceIn(1, 16).toString()
+                val obj = JSONObject().put("id", id).put("protocol", "V2Ray").put("name", name).put("method", v2MethodStr).put("useSlowDns", v2SlowDns).put("dnsTypeIdx", spDnsType.selectedItemPosition).put("dns", etDns.text.toString().trim().ifEmpty { "8.8.8.8" }).put("ns", etNs.text.toString().trim()).put("pubkey", etPubkey.text.toString().trim()).put("sessions", v2SessStr).put("v2rayLink", finalJson).put("v2rayBug", "").put("v2rayHost", "")
                 val updated = JSONArray(); var replaced = false
                 for (i in 0 until arr.length()) { val cur = arr.getJSONObject(i); if (cur.optString("id") == id) { updated.put(obj); replaced = true } else updated.put(cur) }
                 val finalArr = if (replaced) updated else JSONArray().apply { put(obj); for (i in 0 until updated.length()) put(updated.getJSONObject(i)) }

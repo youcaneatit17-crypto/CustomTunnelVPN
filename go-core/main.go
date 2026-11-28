@@ -1040,6 +1040,7 @@ func main() {
 	socksAddr := flag.String("socks", "127.0.0.1:1080", "Local SOCKS5 listen address")
 	xrayBin := flag.String("xraybin", "", "Path to libxray.so")
 	xrayCfg := flag.String("xraycfg", "", "Path to Xray JSON config")
+	v2Bridge := flag.String("v2bridge", "", "Local TCP bridge for V2Ray over SlowDNS")
 	tunMtu := flag.Int("mtu", 1400, "TUN interface MTU")
 	flag.Parse()
 
@@ -1048,8 +1049,82 @@ func main() {
 
 	var mgr *tunnelManager
 	var xrayCmd *exec.Cmd
+	var v2BridgeListener net.Listener
+	var v2DnsttCmds []*exec.Cmd
 
 	if *xrayBin != "" && *xrayCfg != "" {
+		if *v2Bridge != "" && strings.TrimSpace(*ns) != "" && strings.TrimSpace(*pubkey) != "" {
+			var resList []string
+			for _, r := range strings.Split(*dns, ",") {
+				if t := strings.TrimSpace(r); t != "" { resList = append(resList, t) }
+			}
+			if len(resList) == 0 { resList = []string{"8.8.8.8"} }
+			if len(resList) == 1 && *sessions > 1 && !strings.HasPrefix(resList[0], "http") && !strings.HasPrefix(resList[0], "tls") && !strings.HasPrefix(resList[0], "dot") {
+				for _, extra := range []string{"8.8.8.8", "9.9.9.9", "1.1.1.1", "8.8.4.4", "1.0.0.1", "208.67.222.222"} {
+					if extra != resList[0] { resList = append(resList, extra) }
+				}
+			}
+			var localTargets []string
+			for i := 1; i <= *sessions; i++ {
+				freeAddr, err := getFreeLocalAddr()
+				if err != nil { continue }
+				rVal := resList[(i-1)%len(resList)]
+				rFlag := "-udp"
+				switch {
+				case strings.HasPrefix(rVal, "https://"): rFlag = "-doh"
+				case strings.HasPrefix(rVal, "tls://"), strings.HasPrefix(rVal, "dot://"):
+					rFlag = "-dot"; rVal = strings.TrimPrefix(strings.TrimPrefix(rVal, "tls://"), "dot://")
+					if !strings.Contains(rVal, ":") { rVal += ":853" }
+				case strings.HasPrefix(rVal, "tcp://"):
+					rFlag = "-tcp"; rVal = strings.TrimPrefix(rVal, "tcp://")
+					if !strings.Contains(rVal, ":") { rVal += ":53" }
+				default:
+					rVal = strings.TrimPrefix(rVal, "udp://")
+					if !strings.Contains(rVal, ":") { rVal += ":53" }
+				}
+				c := exec.Command(*dnsttBin, rFlag, rVal, "-type", *dnsType, "-pubkey", *pubkey, *ns, freeAddr)
+				c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+				c.Stdout = io.Discard; c.Stderr = io.Discard
+				if err := c.Start(); err == nil { v2DnsttCmds = append(v2DnsttCmds, c); localTargets = append(localTargets, freeAddr) }
+			}
+			if len(localTargets) == 0 { log.Fatalf("[V2Ray] Gagal memulai sesi SlowDNS") }
+			time.Sleep(1400 * time.Millisecond)
+			ln, err := net.Listen("tcp", *v2Bridge)
+			if err != nil { log.Fatalf("[V2Ray] Gagal membuka bridge %s: %v", *v2Bridge, err) }
+			v2BridgeListener = ln
+			log.Printf("[V2Ray] SlowDNS aktif (%d sesi, %s) -> bridge %s", len(localTargets), *dnsType, *v2Bridge)
+			var rrIdx atomic.Uint32
+			go func() {
+				for {
+					inConn, err := ln.Accept()
+					if err != nil { return }
+					go func(src net.Conn) {
+						defer src.Close()
+						if tc, ok := src.(*net.TCPConn); ok { _ = tc.SetNoDelay(true); _ = tc.SetReadBuffer(2097152); _ = tc.SetWriteBuffer(2097152) }
+						startIdx := int(rrIdx.Add(1) - 1)
+						var dst net.Conn
+						var dialErr error
+						for attempt := 0; attempt < len(localTargets); attempt++ {
+							target := localTargets[(startIdx+attempt)%len(localTargets)]
+							dst, dialErr = net.DialTimeout("tcp", target, 3*time.Second)
+							if dialErr == nil {
+								break
+							}
+						}
+						if dst == nil {
+							return
+						}
+						defer dst.Close()
+						if tc, ok := dst.(*net.TCPConn); ok { _ = tc.SetNoDelay(true); _ = tc.SetReadBuffer(2097152); _ = tc.SetWriteBuffer(2097152) }
+						var wg sync.WaitGroup
+						wg.Add(2)
+						go func() { defer wg.Done(); b := make([]byte, 262144); _, _ = io.CopyBuffer(dst, src, b) }()
+						go func() { defer wg.Done(); b := make([]byte, 262144); _, _ = io.CopyBuffer(src, dst, b) }()
+						wg.Wait()
+					}(inConn)
+				}
+			}()
+		}
 		cmd := exec.Command(*xrayBin, "run", "-c", *xrayCfg)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 		cmd.Stdout = os.Stdout
@@ -1260,6 +1335,8 @@ func main() {
 	fmt.Println("READY_CONNECTED")
 
 	<-sigCh
+	if v2BridgeListener != nil { _ = v2BridgeListener.Close() }
+	for _, c := range v2DnsttCmds { if c != nil && c.Process != nil { _ = c.Process.Kill() } }
 	if socksListener != nil { _ = socksListener.Close() }
 	procMu.Lock()
 	if tunCmd != nil && tunCmd.Process != nil {

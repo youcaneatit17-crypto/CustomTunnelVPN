@@ -204,18 +204,29 @@ class TunnelVpnService : VpnService() {
             val connectedDeferred = CompletableDeferred<Boolean>()
 
             val isV2Ray = config.protocol.equals("V2Ray", ignoreCase = true)
+            val v2UseSlowDns = isV2Ray && config.ns.isNotEmpty() && config.pubkey.isNotEmpty()
             if (isV2Ray) {
-                TunnelLogger.log("Profil: ${config.profileName} | Protokol: V2Ray (${config.method})", "#64B5F6")
+                val sessInfo = if (v2UseSlowDns) " (${config.sessions} sesi)" else ""
+                TunnelLogger.log("Profil: ${config.profileName} | Protokol: V2Ray (${config.method})$sessInfo", "#64B5F6")
             } else {
                 TunnelLogger.log("Profil: ${config.profileName} | Metode: ${config.method} (${config.sessions} sesi)", "#64B5F6")
             }
 
             val coreCmd = if (isV2Ray) {
-                val parsed = V2RayConfigBuilder.build(config.v2rayLink, config.v2rayBug, config.v2rayHost, localSocksPort)
+                val v2BridgePort = if (v2UseSlowDns) runCatching { ServerSocket(0).use { it.localPort } }.getOrDefault(10809) else 0
+                val parsed = V2RayConfigBuilder.build(config.v2rayLink, config.v2rayBug, config.v2rayHost, localSocksPort, v2BridgePort)
                 val cfgFile = File(cacheDir, "xray_active.json")
                 cfgFile.writeText(parsed.fullConfigJson)
-                arrayOf("$nativeDir/libsshcore.so", "-xraybin", "$nativeDir/libxray.so", "-xraycfg", cfgFile.absolutePath, "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName,
-                    "-mtu", vpnMtu.toString(), "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
+                if (v2UseSlowDns) {
+                    arrayOf("$nativeDir/libsshcore.so", "-xraybin", "$nativeDir/libxray.so", "-xraycfg", cfgFile.absolutePath,
+                        "-v2bridge", "127.0.0.1:$v2BridgePort", "-dnstt", "$nativeDir/libdnstt.so", "-dns", config.dns,
+                        "-type", config.dnsType, "-ns", config.ns, "-pubkey", config.pubkey, "-sessions", config.sessions.toString(),
+                        "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName, "-mtu", vpnMtu.toString(),
+                        "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
+                } else {
+                    arrayOf("$nativeDir/libsshcore.so", "-xraybin", "$nativeDir/libxray.so", "-xraycfg", cfgFile.absolutePath, "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName,
+                        "-mtu", vpnMtu.toString(), "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
+                }
             } else arrayOf(
                 "$nativeDir/libsshcore.so",
                 "-dnstt", "$nativeDir/libdnstt.so",
