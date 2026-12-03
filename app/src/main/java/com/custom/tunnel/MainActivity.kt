@@ -1104,18 +1104,27 @@ class MainActivity : AppCompatActivity() {
             findViewById<EditText>(R.id.etV2RaySessions).setText("6")
             fillV2RayForm(V2RayConfigBuilder.EditableV2Ray())
         } else {
-            v2SlowDns = profile.optBoolean("useSlowDns", false) || profile.optString("method", "").contains("SlowDNS", ignoreCase = true)
+            val savedNs = profile.optString("ns", "").trim()
+            val savedPub = profile.optString("pubkey", "").trim()
+            v2SlowDns = profile.optBoolean("useSlowDns", false) ||
+                profile.optString("method", "").contains("SlowDNS", ignoreCase = true) ||
+                (savedNs.isNotEmpty() && savedPub.isNotEmpty())
             spDnsType.setSelection(profile.optInt("dnsTypeIdx", 1).coerceIn(0, dnsTypes.lastIndex))
-            etDns.setText(profile.optString("dns", "8.8.8.8")); etNs.setText(profile.optString("ns", "")); etPubkey.setText(profile.optString("pubkey", ""))
+            etDns.setText(profile.optString("dns", "8.8.8.8")); etNs.setText(savedNs); etPubkey.setText(savedPub)
             findViewById<EditText>(R.id.etV2RaySessions).setText(profile.optString("sessions", "6"))
             editingProfileId = profile.optString("id")
             etEditProfileName.setText(profile.optString("name", "V2Ray"))
+            val rawSavedLink = profile.optString("v2rayLink", "").trim()
             val ed = runCatching {
-                val built = V2RayConfigBuilder.build(profile.optString("v2rayLink", ""), profile.optString("v2rayBug", ""), profile.optString("v2rayHost", ""))
+                val built = V2RayConfigBuilder.build(rawSavedLink, profile.optString("v2rayBug", ""), profile.optString("v2rayHost", ""))
                 V2RayConfigBuilder.parseToEditable(built.fullConfigJson)
             }.getOrDefault(V2RayConfigBuilder.EditableV2Ray())
             fillV2RayForm(ed)
-            val jStr = V2RayConfigBuilder.buildOutboundJsonFromEditable(ed)
+            val jStr = if (rawSavedLink.startsWith("{")) {
+                runCatching { org.json.JSONObject(rawSavedLink).toString(2) }.getOrDefault(V2RayConfigBuilder.buildOutboundJsonFromEditable(ed))
+            } else {
+                V2RayConfigBuilder.buildOutboundJsonFromEditable(ed)
+            }
             findViewById<EditText>(R.id.etV2RayJsonEditor).setText(jStr); updateJsonLineNumbers(jStr)
         }
         updateV2RaySlowDnsUi(); setV2RayEditorVisibility(true)

@@ -1309,7 +1309,7 @@ func main() {
 						var dialErr error
 						for attempt := 0; attempt < len(curTargets); attempt++ {
 							target := curTargets[(startIdx+attempt)%len(curTargets)]
-							dst, dialErr = net.DialTimeout("tcp", target, 4*time.Second)
+							dst, dialErr = net.DialTimeout("tcp", target, 1500*time.Millisecond)
 							if dialErr == nil {
 								break
 							}
@@ -1561,6 +1561,9 @@ func main() {
 
 	var tunListener *net.UnixListener
 	var err error
+	if *tunSock == "" || *tunBin == "" {
+		log.Printf("[TUN] Peringatan: tunsock atau tunbin kosong (tunsock=%q)", *tunSock)
+	}
 	if *tunSock != "" && *tunBin != "" {
 		tunListener, err = listenAbstractUnix(*tunSock)
 		if err != nil {

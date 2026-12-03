@@ -315,7 +315,7 @@ class TunnelVpnService : VpnService() {
                 if (v2UseSlowDns) {
                     arrayOf("$nativeDir/libsshcore.so", "-xraybin", "$nativeDir/libxray.so", "-xraycfg", cfgFile.absolutePath,
                         "-v2bridge", "127.0.0.1:$v2BridgePort", "-dnstt", "$nativeDir/libdnstt.so", "-dns", config.dns,
-                        "-type", config.dnsType, "-ns", config.ns, "-pubkey", config.pubkey, "-sessions", effSessions.toString(), "-window", sdKcpWindow.toString(), "-qname", effQname.toString(), "-edns0", effEdns0.toString(), "-multilogin", if (sdMultiLogin) "true" else "false",
+                        "-type", config.dnsType, "-ns", config.ns, "-pubkey", config.pubkey, "-sessions", effSessions.toString(), "-window", sdKcpWindow.toString(), "-qname", effQname.toString(), "-edns0", effEdns0.toString(), "-multilogin=${if (sdMultiLogin) "true" else "false"}",
                         "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName, "-mtu", syncedTunMtu.toString(),
                         "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
                 } else {
