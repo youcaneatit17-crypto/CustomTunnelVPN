@@ -218,6 +218,25 @@ class TunnelVpnService : VpnService() {
             val keepaliveSec = appPrefs.getInt("ssh_keepalive", 15).coerceIn(2, 30)
             val handshakeTimeoutMs = (appPrefs.getInt("connect_timeout", 45).coerceIn(10, 90)) * 1000L
             val vpnMtu = appPrefs.getInt("vpn_mtu", 1400).coerceIn(1200, 1500)
+            val sdMultiLogin = appPrefs.getBoolean("slowdns_multi_login", false)
+            val sdSessionsPref = appPrefs.getInt("slowdns_sessions", 1).coerceIn(1, 8)
+            val sdKcpWindow = appPrefs.getInt("slowdns_kcp_window", 512).coerceIn(64, 1024)
+            val sdAutoCal = appPrefs.getBoolean("slowdns_auto_calibrate", false)
+            val sdQnameRaw = appPrefs.getInt("slowdns_qname_limit", 0)
+            val sdEdns0Raw = appPrefs.getInt("slowdns_edns0_limit", 0)
+            var effQname = if (sdQnameRaw > 0) sdQnameRaw.coerceIn(120, 255) else 0
+            var effEdns0 = if (sdEdns0Raw > 0) sdEdns0Raw.coerceIn(512, 1232) else 0
+            if (sdAutoCal && config.ns.isNotEmpty()) {
+                withTimeoutOrNull(2500L) {
+                    try {
+                        val h = config.dns.substringBefore(":").removePrefix("udp://").ifEmpty { "1.1.1.1" }
+                        java.net.DatagramSocket().use { s -> s.soTimeout = 1200; val ip = java.net.InetAddress.getByName(h); val sz = if (effEdns0 > 0) effEdns0 else 1200; val q = byteArrayOf(0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 'n'.code.toByte(), 's'.code.toByte(), 0x00, 0x00, 0x10, 0x00, 0x01, 0x00, 0x00, 0x29, 0x04, (sz ushr 8).toByte(), sz.toByte(), 0x00, 0x00, 0x00, 0x00); s.send(java.net.DatagramPacket(q, q.size, ip, 53)) }
+                        if (effEdns0 == 0) effEdns0 = 1200
+                        if (effQname == 0) effQname = 220
+                    } catch (_: Exception) {}
+                }
+            }
+            val effSessions = if (sdMultiLogin) sdSessionsPref else config.sessions.coerceIn(1, 8)
             val dns1 = appPrefs.getString("vpn_dns1", "8.8.8.8")?.trim().orEmpty().ifEmpty { "8.8.8.8" }
             val dns2 = appPrefs.getString("vpn_dns2", "1.1.1.1")?.trim().orEmpty().ifEmpty { "1.1.1.1" }
 
@@ -246,7 +265,7 @@ class TunnelVpnService : VpnService() {
                 if (v2UseSlowDns) {
                     arrayOf("$nativeDir/libsshcore.so", "-xraybin", "$nativeDir/libxray.so", "-xraycfg", cfgFile.absolutePath,
                         "-v2bridge", "127.0.0.1:$v2BridgePort", "-dnstt", "$nativeDir/libdnstt.so", "-dns", config.dns,
-                        "-type", config.dnsType, "-ns", config.ns, "-pubkey", config.pubkey, "-sessions", config.sessions.toString(),
+                        "-type", config.dnsType, "-ns", config.ns, "-pubkey", config.pubkey, "-sessions", effSessions.toString(), "-window", sdKcpWindow.toString(), "-qname", effQname.toString(), "-edns0", effEdns0.toString(), "-multilogin", if (sdMultiLogin) "true" else "false",
                         "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName, "-mtu", vpnMtu.toString(),
                         "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
                 } else {

@@ -106,6 +106,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var layoutSettingsAutoPing: ScrollView
     private lateinit var layoutSettingsVpnBehavior: ScrollView
     private lateinit var layoutSettingsTunnelCore: ScrollView
+    private lateinit var layoutSettingsSlowDns: ScrollView
     private lateinit var layoutPengaturan: LinearLayout
     private lateinit var scrollLog: ScrollView
     private lateinit var tabLayout: TabLayout
@@ -216,7 +217,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when (currentNav) {
                     "editor" -> switchNav("profil")
-                    "settings_autoping", "settings_vpn", "settings_tunnel", "settings_apps" -> switchNav("pengaturan")
+                    "settings_autoping", "settings_vpn", "settings_tunnel", "settings_slowdns", "settings_apps" -> switchNav("pengaturan")
                     "profil", "pengaturan" -> switchNav("beranda")
                     else -> finish()
                 }
@@ -228,6 +229,7 @@ class MainActivity : AppCompatActivity() {
         navPengaturan.setOnClickListener { switchNav("pengaturan") }
 
         btnBackFromEditor.setOnClickListener { switchNav("profil") }
+        findViewById<View>(R.id.menuItemSlowDns)?.setOnClickListener { switchNav("settings_slowdns") }; findViewById<Switch>(R.id.swSdMultiLogin)?.setOnCheckedChangeListener { _, b -> getSharedPreferences("app_settings", MODE_PRIVATE).edit().putBoolean("slowdns_multi_login", b).apply(); refreshAllSettingsLabels() }; findViewById<Switch>(R.id.swSdAutoCal)?.setOnCheckedChangeListener { _, b -> getSharedPreferences("app_settings", MODE_PRIVATE).edit().putBoolean("slowdns_auto_calibrate", b).apply(); refreshAllSettingsLabels() }; findViewById<View>(R.id.sdRowSession)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(p.getInt("slowdns_sessions", 1).toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Session (1 - 8)").setView(inp).setPositiveButton("Simpan") { _, _ -> p.edit().putInt("slowdns_sessions", (inp.text.toString().toIntOrNull() ?: 1).coerceIn(1, 8)).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() }; findViewById<View>(R.id.sdRowKcpWindow)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(p.getInt("slowdns_kcp_window", 512).toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("KCP Window (64 - 1024)").setView(inp).setPositiveButton("Simpan") { _, _ -> p.edit().putInt("slowdns_kcp_window", (inp.text.toString().toIntOrNull() ?: 512).coerceIn(64, 1024)).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() }; findViewById<View>(R.id.sdRowQname)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val cur = p.getInt("slowdns_qname_limit", 0); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "0 = Bawaan (120 - 255)"; if (cur > 0) setText(cur.toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Batas QNAME (0 = Bawaan, 120 - 255)").setView(inp).setPositiveButton("Simpan") { _, _ -> val r = inp.text.toString().trim().toIntOrNull() ?: 0; p.edit().putInt("slowdns_qname_limit", if (r <= 0) 0 else r.coerceIn(120, 255)).apply(); refreshAllSettingsLabels() }.setNeutralButton("Bawaan") { _, _ -> p.edit().putInt("slowdns_qname_limit", 0).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() }; findViewById<View>(R.id.sdRowEdns0)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val cur = p.getInt("slowdns_edns0_limit", 0); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "0 = Bawaan (512 - 1232)"; if (cur > 0) setText(cur.toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Batas EDNS0 (0 = Bawaan, 512 - 1232)").setView(inp).setPositiveButton("Simpan") { _, _ -> val r = inp.text.toString().trim().toIntOrNull() ?: 0; p.edit().putInt("slowdns_edns0_limit", if (r <= 0) 0 else r.coerceIn(512, 1232)).apply(); refreshAllSettingsLabels() }.setNeutralButton("Bawaan") { _, _ -> p.edit().putInt("slowdns_edns0_limit", 0).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() };
         btnBackFromSettings.setOnClickListener {
             when (currentNav) {
                 "settings_autoping", "settings_vpn", "settings_tunnel", "settings_apps" -> switchNav("pengaturan")
@@ -406,6 +408,7 @@ class MainActivity : AppCompatActivity() {
         layoutSettingsAutoPing = findViewById(R.id.layoutSettingsAutoPing)
         layoutSettingsVpnBehavior = findViewById(R.id.layoutSettingsVpnBehavior)
         layoutSettingsTunnelCore = findViewById(R.id.layoutSettingsTunnelCore)
+        layoutSettingsSlowDns = findViewById(R.id.layoutSettingsSlowDns)
         layoutPengaturan = findViewById(R.id.layoutPengaturan)
         scrollLog = findViewById(R.id.scrollLog)
         tabLayout = findViewById(R.id.tabLayout)
@@ -691,7 +694,7 @@ class MainActivity : AppCompatActivity() {
                 "Dibatasi • Ketuk untuk menonaktifkan pembatasan baterai"
             }
         }
-        tvPingModeBanner.text = when (pingMode) {
+        val sdMulti = prefs.getBoolean("slowdns_multi_login", false); val sdSess = prefs.getInt("slowdns_sessions", 1).coerceIn(1, 8); val sdWin = prefs.getInt("slowdns_kcp_window", 512).coerceIn(64, 1024); val sdAuto = prefs.getBoolean("slowdns_auto_calibrate", false); val sdQname = prefs.getInt("slowdns_qname_limit", 0); val sdEdns0 = prefs.getInt("slowdns_edns0_limit", 0); findViewById<Switch>(R.id.swSdMultiLogin)?.isChecked = sdMulti; findViewById<TextView>(R.id.tvSdSessionVal)?.text = sdSess.toString(); findViewById<TextView>(R.id.tvSdKcpWindowVal)?.text = sdWin.toString(); findViewById<Switch>(R.id.swSdAutoCal)?.isChecked = sdAuto; findViewById<TextView>(R.id.tvSdQnameVal)?.text = if (sdQname > 0) "$sdQname B" else "Bawaan"; findViewById<TextView>(R.id.tvSdEdns0Val)?.text = if (sdEdns0 > 0) "$sdEdns0 B" else "Bawaan"; findViewById<TextView>(R.id.tvMenuSlowDnsDesc)?.text = "Sesi $sdSess • KCP $sdWin • QNAME ${if (sdQname > 0) "${sdQname}B" else "Bawaan"} • EDNS0 ${if (sdEdns0 > 0) "${sdEdns0}B" else "Bawaan"}"; tvPingModeBanner.text = when (pingMode) {
             "keepalive" -> "Ping $target tiap $interval detik untuk menjaga jalur tetap hidup tanpa mereset koneksi."
             "reset" -> "Ping $target tiap $interval detik. Koneksi disambung ulang setelah $threshold kali gagal berturut-turut."
             "agresif" -> "Mode agresif: Ping $target tiap $interval detik, reset cepat setelah $threshold kali gagal."
@@ -786,6 +789,7 @@ class MainActivity : AppCompatActivity() {
         layoutSettingsAutoPing.visibility = View.GONE
         layoutSettingsVpnBehavior.visibility = View.GONE
         layoutSettingsTunnelCore.visibility = View.GONE
+        layoutSettingsSlowDns.visibility = View.GONE
         layoutPengaturan.visibility = View.GONE
 
         btnBackFromEditor.visibility = View.GONE
@@ -892,6 +896,17 @@ class MainActivity : AppCompatActivity() {
                 tabLayout.visibility = View.GONE
                 btnConnect.hide()
                 layoutSettingsTunnelCore.visibility = View.VISIBLE
+                pillPengaturan.setBackgroundResource(R.drawable.bg_nav_pill)
+                txtNavPengaturan.setTextColor(Color.parseColor("#E5E7EB"))
+                refreshAllSettingsLabels()
+            }
+            "settings_slowdns" -> {
+                topBarMain.visibility = View.GONE
+                topBarSettings.visibility = View.VISIBLE
+                tvSettingsSubTitle.text = "SlowDNS"
+                tabLayout.visibility = View.GONE
+                btnConnect.hide()
+                layoutSettingsSlowDns.visibility = View.VISIBLE
                 pillPengaturan.setBackgroundResource(R.drawable.bg_nav_pill)
                 txtNavPengaturan.setTextColor(Color.parseColor("#E5E7EB"))
                 refreshAllSettingsLabels()
