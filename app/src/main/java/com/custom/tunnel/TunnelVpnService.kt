@@ -228,32 +228,46 @@ class TunnelVpnService : VpnService() {
             var effEdns0 = if (sdEdns0Raw > 0) sdEdns0Raw.coerceIn(512, 1232) else 0
             if (sdAutoCal && config.ns.isNotEmpty()) {
                 TunnelLogger.log("[ss] SlowDNS: Mengkalibrasi QNAME dan EDNS0", "#90CAF9")
-                withTimeoutOrNull(4500L) {
+                withTimeoutOrNull(10000L) {
                     try {
                         val h = config.dns.substringBefore(":").removePrefix("udp://").ifEmpty { "1.1.1.1" }
                         val p = config.dns.substringAfter(":", "53").toIntOrNull() ?: 53
                         val ip = java.net.InetAddress.getByName(h)
                         var maxReply = 0
+                        val probes = listOf(
+                            Pair(listOf("cloudflare", "com"), 16),
+                            Pair(listOf("google", "com"), 16),
+                            Pair(listOf("ripe", "net"), 48)
+                        )
                         java.net.DatagramSocket().use { sock ->
-                            sock.soTimeout = 1000
-                            for (sz in intArrayOf(4096, 1232, 512)) {
-                                val txId = java.util.Random().nextInt(0xFFFF)
-                                // Query DNSKEY untuk root '.' (Type 48) dengan EDNS0 OPT sz -> dibalas >1100 B oleh resolver
-                                val pktData = byteArrayOf(
-                                    ((txId ushr 8) and 0xFF).toByte(), (txId and 0xFF).toByte(),
-                                    0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-                                    0x00, 0x00, 0x30, 0x00, 0x01,
-                                    0x00, 0x00, 0x29, ((sz ushr 8) and 0xFF).toByte(), (sz and 0xFF).toByte(),
-                                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-                                )
-                                sock.send(java.net.DatagramPacket(pktData, pktData.size, ip, p))
-                                try {
-                                    val rxBuf = ByteArray(2048)
-                                    val rxPkt = java.net.DatagramPacket(rxBuf, rxBuf.size)
-                                    sock.receive(rxPkt)
-                                    if (rxPkt.length > maxReply) maxReply = rxPkt.length
-                                    if (maxReply >= 900) break
-                                } catch (_: Exception) {}
+                            sock.soTimeout = 2000
+                            for (attempt in 1..3) {
+                                for ((labels, qtype) in probes) {
+                                    val txId = java.util.Random().nextInt(0xFFFF)
+                                    val baos = java.io.ByteArrayOutputStream()
+                                    baos.write((txId ushr 8) and 0xFF)
+                                    baos.write(txId and 0xFF)
+                                    baos.write(byteArrayOf(0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01))
+                                    for (lbl in labels) {
+                                        baos.write(lbl.length)
+                                        baos.write(lbl.toByteArray(Charsets.US_ASCII))
+                                    }
+                                    baos.write(0x00)
+                                    baos.write(byteArrayOf(0x00, qtype.toByte(), 0x00, 0x01))
+                                    baos.write(byteArrayOf(0x00, 0x00, 0x29, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+                                    val pktData = baos.toByteArray()
+                                    sock.send(java.net.DatagramPacket(pktData, pktData.size, ip, p))
+                                    try {
+                                        val rxBuf = ByteArray(4096)
+                                        val rxPkt = java.net.DatagramPacket(rxBuf, rxBuf.size)
+                                        sock.receive(rxPkt)
+                                        if (rxPkt.length > maxReply) {
+                                            maxReply = rxPkt.length
+                                        }
+                                        if (maxReply >= 1200) break
+                                    } catch (_: Exception) {}
+                                }
+                                if (maxReply >= 1200) break
                             }
                         }
                         val calEdns0 = when {

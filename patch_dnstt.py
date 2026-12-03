@@ -28,12 +28,12 @@ txt = txt.replace(
 )
 txt = txt.replace(
     "conn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)",
-    "w := *windowSize\n\tif w < 64 {\n\t\tw = 64\n\t}\n\tif w > 1024 {\n\t\tw = 1024\n\t}\n\tconn.SetWindowSize(w, w)",
+    "w := *windowSize\n\tif w < 64 {\n\t\tw = 64\n\t}\n\tif w > 1024 {\n\t\tw = 1024\n\t}\n\tconn.SetNoDelay(1, 10, 2, 1)\n\tconn.SetACKNoDelay(true)\n\tconn.SetWindowSize(w, w)",
     1,
 )
 txt = txt.replace(
     "flag.Parse()",
-    'dnsType := flag.String("type", "NULL", "DNS record type (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)")\n\tflag.Parse()',
+    'dnsType := flag.String("type", "HTTPS", "DNS record type (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)")\n\tflag.Parse()',
     1,
 )
 txt = txt.replace(
@@ -41,6 +41,12 @@ txt = txt.replace(
     "pconn = NewDNSPacketConn(pconn, remoteAddr, domain, *dnsType, *edns0Limit, *qnameLimit)",
     1,
 )
+if "smuxConfig := smux.DefaultConfig()" in txt:
+    txt = txt.replace(
+        "smuxConfig := smux.DefaultConfig()",
+        "smuxConfig := smux.DefaultConfig()\n\tsmuxConfig.MaxStreamBuffer = 1048576\n\tsmuxConfig.MaxReceiveBuffer = 8388608",
+        1,
+    )
 main_go.write_text(txt)
 
 # 3. Patch query sender, EDNS0 size, QNAME cap & response parser di dnstt-client/dns.go
@@ -108,7 +114,7 @@ func clampDNSCapacity(base int, domain dns.Name, qname int) int {
 func parseDNSTypes(t string) []uint16 {
 \tswitch strings.ToUpper(strings.TrimSpace(t)) {
 \tcase "AUTO":
-\t\treturn []uint16{dns.RRTypeNULL, dns.RRTypeSVCB, dns.RRTypeHTTPS, dns.RRTypeDNSKEY, dns.RRTypeTXT}
+\t\treturn []uint16{dns.RRTypeHTTPS, dns.RRTypeSVCB, dns.RRTypeDNSKEY, dns.RRTypeTXT}
 \tcase "TXT":
 \t\treturn []uint16{dns.RRTypeTXT}
 \tcase "SVCB":
