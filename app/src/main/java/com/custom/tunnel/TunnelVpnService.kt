@@ -227,21 +227,75 @@ class TunnelVpnService : VpnService() {
             var effQname = if (sdQnameRaw > 0) sdQnameRaw.coerceIn(120, 255) else 0
             var effEdns0 = if (sdEdns0Raw > 0) sdEdns0Raw.coerceIn(512, 1232) else 0
             if (sdAutoCal && config.ns.isNotEmpty()) {
-                withTimeoutOrNull(2500L) {
+                TunnelLogger.log("[ss] SlowDNS: Mengkalibrasi QNAME dan EDNS0", "#90CAF9")
+                withTimeoutOrNull(5500L) {
                     try {
                         val h = config.dns.substringBefore(":").removePrefix("udp://").ifEmpty { "1.1.1.1" }
-                        java.net.DatagramSocket().use { s -> s.soTimeout = 1200; val ip = java.net.InetAddress.getByName(h); val sz = if (effEdns0 > 0) effEdns0 else 1200; val q = byteArrayOf(0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 'n'.code.toByte(), 's'.code.toByte(), 0x00, 0x00, 0x10, 0x00, 0x01, 0x00, 0x00, 0x29, 0x04, (sz ushr 8).toByte(), sz.toByte(), 0x00, 0x00, 0x00, 0x00); s.send(java.net.DatagramPacket(q, q.size, ip, 53)) }
-                        if (effEdns0 == 0) effEdns0 = 1200
-                        if (effQname == 0) effQname = 232
+                        val p = config.dns.substringAfter(":", "53").toIntOrNull() ?: 53
+                        val ip = java.net.InetAddress.getByName(h)
+                        var maxReply = 0
+                        var bestQname = 0
+                        val nsLabels = config.ns.trim('.').split('.').filter { it.isNotEmpty() }
+                        val nsWireLen = nsLabels.sumOf { it.length + 1 } + 1
+                        java.net.DatagramSocket().use { sock ->
+                            sock.soTimeout = 900
+                            for (sz in intArrayOf(1232, 1024, 768, 512)) {
+                                val targetQname = if (sz >= 1024) 240 else 224
+                                val padNeed = (targetQname - nsWireLen).coerceAtLeast(8)
+                                val baos = java.io.ByteArrayOutputStream()
+                                val txId = java.util.Random().nextInt(0xFFFF)
+                                baos.write((txId ushr 8) and 0xFF)
+                                baos.write(txId and 0xFF)
+                                baos.write(byteArrayOf(0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01))
+                                var rem = padNeed
+                                var wireQ = nsWireLen
+                                while (rem > 1) {
+                                    val lblLen = (rem - 1).coerceAtMost(62)
+                                    baos.write(lblLen)
+                                    repeat(lblLen) { baos.write('a'.code) }
+                                    rem -= (lblLen + 1)
+                                    wireQ += (lblLen + 1)
+                                }
+                                for (lbl in nsLabels) {
+                                    baos.write(lbl.length)
+                                    baos.write(lbl.toByteArray(Charsets.US_ASCII))
+                                }
+                                baos.write(0x00)
+                                baos.write(byteArrayOf(0x00, 0x10, 0x00, 0x01))
+                                baos.write(byteArrayOf(0x00, 0x00, 0x29, ((sz ushr 8) and 0xFF).toByte(), (sz and 0xFF).toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+                                val pktData = baos.toByteArray()
+                                sock.send(java.net.DatagramPacket(pktData, pktData.size, ip, p))
+                                try {
+                                    val rxBuf = ByteArray(1500)
+                                    val rxPkt = java.net.DatagramPacket(rxBuf, rxBuf.size)
+                                    sock.receive(rxPkt)
+                                    if (rxPkt.length > maxReply) maxReply = rxPkt.length
+                                    if (wireQ > bestQname) bestQname = wireQ
+                                    if (maxReply >= 900) break
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        val calEdns0 = when {
+                            maxReply >= 1024 -> 1232
+                            maxReply >= 768 -> 768
+                            else -> 512
+                        }
+                        val calQname = if (bestQname in 120..255) bestQname else 224
+                        if (effEdns0 == 0) effEdns0 = calEdns0
+                        if (effQname == 0) effQname = calQname
+                        TunnelLogger.log("[ss] SlowDNS: Kalibrasi terverifikasi, QNAME ${effQname} B, EDNS0 ${effEdns0} B", "#81C784")
+                        if (maxReply > 0) {
+                            TunnelLogger.log("[ss] SlowDNS: Balasan terbesar yang diterima saat kalibrasi ${maxReply} B", "#81C784")
+                        }
                     } catch (_: Exception) {}
                 }
             }
-            val syncedTunMtu = if (config.ns.isNotEmpty() && !appPrefs.contains("vpn_mtu")) {
-                680
+            val syncedTunMtu = if (config.ns.isNotEmpty()) {
+                if (effEdns0 in 1..600) 576 else 680
             } else {
                 vpnMtu
             }
-            val effSessions = if (sdMultiLogin) sdSessionsPref else config.sessions.coerceIn(1, 8)
+            val effSessions = if (sdSessionsPref > 1) sdSessionsPref else config.sessions.coerceIn(1, 8)
             val dns1 = appPrefs.getString("vpn_dns1", "8.8.8.8")?.trim().orEmpty().ifEmpty { "8.8.8.8" }
             val dns2 = appPrefs.getString("vpn_dns2", "1.1.1.1")?.trim().orEmpty().ifEmpty { "1.1.1.1" }
 
@@ -256,10 +310,10 @@ class TunnelVpnService : VpnService() {
             val isV2Ray = config.protocol.equals("V2Ray", ignoreCase = true)
             val v2UseSlowDns = isV2Ray && config.ns.isNotEmpty() && config.pubkey.isNotEmpty()
             if (isV2Ray) {
-                val sessInfo = if (v2UseSlowDns) " (${config.sessions} sesi)" else ""
+                val sessInfo = if (v2UseSlowDns) " ($effSessions sesi)" else ""
                 TunnelLogger.log("Profil: ${config.profileName} | Protokol: V2Ray (${config.method})$sessInfo", "#64B5F6")
             } else {
-                TunnelLogger.log("Profil: ${config.profileName} | Metode: ${config.method} (${config.sessions} sesi)", "#64B5F6")
+                TunnelLogger.log("Profil: ${config.profileName} | Metode: ${config.method} ($effSessions sesi)", "#64B5F6")
             }
 
             val coreCmd = if (isV2Ray) {

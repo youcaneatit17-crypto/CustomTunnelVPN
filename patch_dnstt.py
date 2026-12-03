@@ -21,17 +21,17 @@ assert "flag.Parse()" in txt, "flag.Parse() tidak ditemukan"
 assert "pconn = NewDNSPacketConn(pconn, remoteAddr, domain)" in txt, "NewDNSPacketConn call tidak ditemukan"
 txt = txt.replace(
     "conn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)",
-    "conn.SetWindowSize(128, 128)",
+    "w := *windowSize; if w < 64 { w = 64 }; if w > 1024 { w = 1024 }; conn.SetWindowSize(w, w)",
     1,
 )
 txt = txt.replace(
     "flag.Parse()",
-    'dnsType := flag.String("type", "NULL", "DNS record type (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)")\n\tflag.Parse()',
+    'windowSize := flag.Int("window", 512, "KCP window")\n\tqnameLimit := flag.Int("qname", 0, "QNAME limit")\n\tedns0Limit := flag.Int("edns0", 0, "EDNS0 limit")\n\tdnsType := flag.String("type", "NULL", "DNS record type (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)")\n\tflag.Parse()',
     1,
 )
 txt = txt.replace(
     "pconn = NewDNSPacketConn(pconn, remoteAddr, domain)",
-    "pconn = NewDNSPacketConn(pconn, remoteAddr, domain, *dnsType)",
+    "pconn = NewDNSPacketConn(pconn, remoteAddr, domain, *dnsType, *edns0Limit)\n\tif *qnameLimit > 0 && *qnameLimit < 255 { if cm := (*qnameLimit - len(domain.String()) - 2)*5/8 - 13; cm > 64 && cm < mtu { mtu = cm } }",
     1,
 )
 main_go.write_text(txt)
@@ -61,22 +61,22 @@ txt = txt.replace(
 )
 txt = txt.replace(
     "domain   dns.Name",
-    "domain   dns.Name\n\trrTypes  []uint16\n\trrIdx    uint32",
+    "domain   dns.Name\n\trrTypes  []uint16\n\trrIdx    uint32\n\tedns0Sz  uint16",
     1,
 )
 txt = txt.replace(
     "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name) *DNSPacketConn {",
-    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string) *DNSPacketConn {",
+    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string, edns0 int) *DNSPacketConn {\n\tsz := uint16(1200); if edns0 >= 512 && edns0 <= 1232 { sz = uint16(edns0) }",
     1,
 )
 txt = txt.replace(
     "domain:          domain,",
-    "domain:          domain,\n\t\trrTypes:         parseDNSTypes(dnsType),",
+    "domain:          domain,\n\t\trrTypes:         parseDNSTypes(dnsType),\n\t\tedns0Sz:         sz,",
     1,
 )
 txt = txt.replace(old_decode, "\treturn extractDNSTTPayload(answer)", 1)
 txt = txt.replace("Type:  dns.RRTypeTXT,", "Type:  c.nextRRType(),", 1)
-txt = txt.replace("Class: 4096,", "Class: 1200,", 1)
+txt = txt.replace("Class: 4096,", "Class: c.edns0Sz,", 1)
 
 helper_code = """
 func parseDNSTypes(t string) []uint16 {
