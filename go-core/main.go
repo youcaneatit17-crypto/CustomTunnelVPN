@@ -163,7 +163,7 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 			log.Printf("[ss] Menggunakan proxy: Tidak ada")
 			log.Printf("[ss] Payload SSH: Tidak dikirim")
 		}
-		dnsttCmd = func() *exec.Cmd { a := []string{resolverFlag, resolverVal, "-type", m.dnsType, "-pubkey", m.pubkey, m.ns, freeAddr}; if m.kcpWindow > 0 { a = append(a, "-window", strconv.Itoa(m.kcpWindow)) }; if m.qnameLimit > 0 { a = append(a, "-qname", strconv.Itoa(m.qnameLimit)) }; if m.edns0Limit > 0 { a = append(a, "-edns0", strconv.Itoa(m.edns0Limit)) }; return exec.Command(m.dnsttBin, a...) }()
+		dnsttCmd = func() *exec.Cmd { a := []string{resolverFlag, resolverVal, "-type", m.dnsType, "-pubkey", m.pubkey}; if m.kcpWindow > 0 { a = append(a, "-window", strconv.Itoa(m.kcpWindow)) }; if m.qnameLimit > 0 { a = append(a, "-qname", strconv.Itoa(m.qnameLimit)) }; if m.edns0Limit > 0 { a = append(a, "-edns0", strconv.Itoa(m.edns0Limit)) }; a = append(a, m.ns, freeAddr); return exec.Command(m.dnsttBin, a...) }()
 		dnsttCmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 		dnsttCmd.Stdout = os.Stderr
 		dnsttCmd.Stderr = os.Stderr
@@ -1141,7 +1141,7 @@ func main() {
 					rVal = strings.TrimPrefix(rVal, "udp://")
 					if !strings.Contains(rVal, ":") { rVal += ":53" }
 				}
-				va := []string{rFlag, rVal, "-type", *dnsType, "-pubkey", *pubkey, *ns, freeAddr}; if *kcpWindow > 0 { va = append(va, "-window", strconv.Itoa(*kcpWindow)) }; if *qnameLimit > 0 { va = append(va, "-qname", strconv.Itoa(*qnameLimit)) }; if *edns0Limit > 0 { va = append(va, "-edns0", strconv.Itoa(*edns0Limit)) }; c := exec.Command(*dnsttBin, va...)
+				va := []string{rFlag, rVal, "-type", *dnsType, "-pubkey", *pubkey}; if *kcpWindow > 0 { va = append(va, "-window", strconv.Itoa(*kcpWindow)) }; if *qnameLimit > 0 { va = append(va, "-qname", strconv.Itoa(*qnameLimit)) }; if *edns0Limit > 0 { va = append(va, "-edns0", strconv.Itoa(*edns0Limit)) }; va = append(va, *ns, freeAddr); c := exec.Command(*dnsttBin, va...)
 				c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 				c.Stdout = io.Discard; c.Stderr = io.Discard
 				if err := c.Start(); err == nil { v2DnsttCmds = append(v2DnsttCmds, c); localTargets = append(localTargets, freeAddr) }
