@@ -114,7 +114,23 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 		}
 		targetDialAddr = freeAddr
 
-		resolverVal := strings.TrimSpace(m.dns)
+		var resList []string
+		for _, r := range strings.Split(m.dns, ",") {
+			if t := strings.TrimSpace(r); t != "" {
+				resList = append(resList, t)
+			}
+		}
+		if len(resList) == 0 {
+			resList = []string{"1.1.1.1"}
+		}
+		if len(resList) == 1 && m.sessions > 1 && !strings.HasPrefix(resList[0], "http") && !strings.HasPrefix(resList[0], "tls") && !strings.HasPrefix(resList[0], "dot") {
+			for _, extra := range []string{"1.1.1.1", "1.0.0.1", "8.8.8.8", "9.9.9.9", "8.8.4.4"} {
+				if extra != resList[0] {
+					resList = append(resList, extra)
+				}
+			}
+		}
+		resolverVal := resList[(id-1)%len(resList)]
 		resolverFlag := "-udp"
 		switch {
 		case strings.HasPrefix(resolverVal, "https://"):
@@ -1199,15 +1215,19 @@ func main() {
 		}()
 	} else {
 		mgr = &tunnelManager{
-			dnsttBin: *dnsttBin,
-			dns:      *dns,
-			dnsType:  *dnsType,
-			ns:       *ns,
-			pubkey:   *pubkey,
-			sshAddr:  *sshAddr,
-			user:     *user,
-			pass:     *pass,
-			sessions: *sessions,
+			dnsttBin:   *dnsttBin,
+			dns:        *dns,
+			dnsType:    *dnsType,
+			ns:         *ns,
+			pubkey:     *pubkey,
+			sshAddr:    *sshAddr,
+			user:       *user,
+			pass:       *pass,
+			sessions:   *sessions,
+			kcpWindow:  *kcpWindow,
+			qnameLimit: *qnameLimit,
+			edns0Limit: *edns0Limit,
+			multiLogin: *multiLogin,
 		}
 		activeList, err := mgr.dialAllSessions()
 		if err != nil {
@@ -1276,43 +1296,70 @@ func main() {
 		}()
 	} else if mgr != nil {
 		go func() {
-			interval := time.Duration(*keepaliveSec) * time.Second
-			if interval < 15*time.Second {
-				interval = 15 * time.Second
-			}
-			ticker := time.NewTicker(interval)
+			ticker := time.NewTicker(8 * time.Second)
 			defer ticker.Stop()
 			stalledCount := 0
 			for range ticker.C {
-				if mgr.isBusy() || mgr.refreshing.Load() || time.Since(time.Unix(0, lastServerRxNs.Load())) < 25*time.Second {
-					stalledCount = 0
+				if mgr.refreshing.Load() {
 					continue
 				}
-				client := mgr.getClient()
-				if client == nil {
-					continue
-				}
-				done := make(chan error, 1)
-				go func(c *ssh.Client) {
-					_, _, err := c.SendRequest("keepalive@openssh.com", true, nil)
-					done <- err
-				}(client)
-
-				select {
-				case err := <-done:
-					if err != nil {
-						stalledCount++
-					} else {
-						stalledCount = 0
-						lastServerRxNs.Store(time.Now().UnixNano())
-					}
-				case <-time.After(15 * time.Second):
+				lastRx := time.Unix(0, lastServerRxNs.Load())
+				idleDur := time.Since(lastRx)
+				if mgr.activeStreams.Load() > 0 && lastRx.UnixNano() > 0 && idleDur > 14*time.Second {
 					stalledCount++
+					if stalledCount >= 2 {
+						stalledCount = 0
+						mgr.refresh("Auto-Heal: trafik SlowDNS macet (RX stall), menyegarkan sesi...")
+					}
+					continue
 				}
-
-				if stalledCount >= 20 {
+				if idleDur < 12*time.Second {
 					stalledCount = 0
-					mgr.refresh("Auto-Heal: jalur SlowDNS melambat, menyegarkan sesi...")
+					continue
+				}
+				mgr.mu.RLock()
+				clients := make([]*ssh.Client, 0, len(mgr.list))
+				for _, s := range mgr.list {
+					if s != nil && s.sshClient != nil {
+						clients = append(clients, s.sshClient)
+					}
+				}
+				mgr.mu.RUnlock()
+				if len(clients) == 0 {
+					continue
+				}
+				anyFailed := false
+				var wg sync.WaitGroup
+				var failMu sync.Mutex
+				for _, cl := range clients {
+					wg.Add(1)
+					go func(c *ssh.Client) {
+						defer wg.Done()
+						done := make(chan error, 1)
+						go func() {
+							_, _, err := c.SendRequest("keepalive@openssh.com", true, nil)
+							done <- err
+						}()
+						select {
+						case err := <-done:
+							if err != nil {
+								failMu.Lock(); anyFailed = true; failMu.Unlock()
+							}
+						case <-time.After(6 * time.Second):
+							failMu.Lock(); anyFailed = true; failMu.Unlock()
+						}
+					}(cl)
+				}
+				wg.Wait()
+				if anyFailed {
+					stalledCount++
+				} else {
+					stalledCount = 0
+					lastServerRxNs.Store(time.Now().UnixNano())
+				}
+				if stalledCount >= 2 {
+					stalledCount = 0
+					mgr.refresh("Auto-Heal: sesi SlowDNS tidak merespons, menyegarkan...")
 				}
 			}
 		}()

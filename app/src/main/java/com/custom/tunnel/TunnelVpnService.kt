@@ -525,7 +525,7 @@ class TunnelVpnService : VpnService() {
                         if (pingMode == "keepalive") {
                             TunnelLogger.log("Auto Ping lambat ($targetHost:$targetPort) ($failCount)", "#FFB74D")
                         } else {
-                            val resetLimit = if (config.ns.isNotEmpty()) maxOf(failThreshold * 3, 12) else failThreshold
+                            val resetLimit = if (config.ns.isNotEmpty()) maxOf(failThreshold, 3) else failThreshold
                             TunnelLogger.log("Auto Ping gagal ($failCount/$resetLimit)", "#FFB74D")
                             if (failCount >= resetLimit) {
                                 TunnelLogger.log("Ambang kegagalan Auto Ping tercapai, mereset koneksi...", "#EF5350")
@@ -580,6 +580,21 @@ class TunnelVpnService : VpnService() {
         }
     }
 
+    private fun sendCtrlRefresh(): Boolean {
+        val sock = ctrlSockName ?: return false
+        return try {
+            android.net.LocalSocket().use { s ->
+                s.connect(android.net.LocalSocketAddress(sock, android.net.LocalSocketAddress.Namespace.ABSTRACT))
+                s.soTimeout = 1500
+                s.outputStream.write("REFRESH\n".toByteArray(Charsets.UTF_8))
+                s.outputStream.flush()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun registerNetworkWatcher() {
         try {
             unregisterNetworkWatcher()
@@ -601,7 +616,11 @@ class TunnelVpnService : VpnService() {
                     networkDebounceJob = serviceScope.launch {
                         delay(1500)
                         if (shouldKeepRunning && isNetworkAvailable()) {
-                            triggerRestartNow("Jaringan berubah, menyambung ulang...")
+                            if (sendCtrlRefresh()) {
+                                TunnelLogger.log("Jaringan berubah, menyegarkan sesi tanpa putus VPN...", "#4ADE80")
+                            } else {
+                                triggerRestartNow("Jaringan berubah, menyambung ulang...")
+                            }
                         }
                     }
                 }
