@@ -208,8 +208,9 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 				"diffie-hellman-group14-sha1",
 			},
 			Ciphers: []string{
-				"chacha20-poly1305@openssh.com",
 				"aes128-gcm@openssh.com",
+				"aes256-gcm@openssh.com",
+				"chacha20-poly1305@openssh.com",
 				"aes128-ctr",
 				"aes256-ctr",
 			},

@@ -49,6 +49,18 @@ if "smuxConfig := smux.DefaultConfig()" in txt:
     )
 main_go.write_text(txt)
 
+tt_c = root / "turbotunnel" / "consts.go"
+if tt_c.exists():
+    tt_c.write_text(re.sub(r"QueueSize\s*=\s*\d+", "QueueSize = 1024", tt_c.read_text(), 1))
+cd_g = root / "dnstt-client" / "dns.go"
+if cd_g.exists():
+    c = cd_g.read_text()
+    c = re.sub(r"initPollDelay\s*=\s*[^\n]+", "initPollDelay = 15 * time.Millisecond", c, 1)
+    c = re.sub(r"maxPollDelay\s*=\s*[^\n]+", "maxPollDelay = 1 * time.Second", c, 1)
+    c = re.sub(r"pollLimit\s*=\s*\d+", "pollLimit = 128", c, 1)
+    cd_g.write_text(c)
+
+
 # 3. Patch query sender, EDNS0 size, QNAME cap & response parser di dnstt-client/dns.go
 client_dns = root / "dnstt-client" / "dns.go"
 txt = client_dns.read_text()

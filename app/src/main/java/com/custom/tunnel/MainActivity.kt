@@ -132,6 +132,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPingModeReset: Button
     private lateinit var btnPingModeAgresif: Button
     private lateinit var tvPingModeBanner: TextView
+    private lateinit var valPingMethod: TextView
+    private lateinit var lblPingTarget: TextView
     private lateinit var valPingTarget: TextView
     private lateinit var valPingInterval: TextView
     private lateinit var valPingTimeout: TextView
@@ -433,6 +435,8 @@ class MainActivity : AppCompatActivity() {
         btnPingModeReset = findViewById(R.id.btnPingModeReset)
         btnPingModeAgresif = findViewById(R.id.btnPingModeAgresif)
         tvPingModeBanner = findViewById(R.id.tvPingModeBanner)
+        valPingMethod = findViewById(R.id.valPingMethod)
+        lblPingTarget = findViewById(R.id.lblPingTarget)
         valPingTarget = findViewById(R.id.valPingTarget)
         valPingInterval = findViewById(R.id.valPingInterval)
         valPingTimeout = findViewById(R.id.valPingTimeout)
@@ -521,6 +525,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Dialog edit setelan lanjutan Auto Ping
+        findViewById<LinearLayout>(R.id.itemPingMethod).setOnClickListener {
+            val m = arrayOf("STUN", "DNS", "TCP", "HTTP")
+            val c = m.indexOf((prefs.getString("ping_method", "STUN") ?: "STUN").uppercase()).coerceAtLeast(0)
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Metode ping").setSingleChoiceItems(m, c) { d, w ->
+                val ch = m[w]
+                val dt = when (ch) { "STUN" -> "stun.cloudflare.com:3478"; "DNS" -> "1.1.1.1:53"; "TCP" -> "1.1.1.1:80"; else -> "http://connectivitycheck.gstatic.com/generate_204" }
+                prefs.edit().putString("ping_method", ch).putString("ping_target", dt).apply()
+                refreshAllSettingsLabels(); d.dismiss()
+            }.setNegativeButton("Batal", null).show()
+        }
         findViewById<LinearLayout>(R.id.itemPingTarget).setOnClickListener {
             showTextSettingDialog("Target ping (host:port atau URL)", prefs.getString("ping_target", "1.1.1.1:80") ?: "1.1.1.1:80", false) { v ->
                 if (v.isNotEmpty()) {
@@ -657,7 +671,9 @@ class MainActivity : AppCompatActivity() {
     private fun refreshAllSettingsLabels() {
         val prefs = getSharedPreferences("app_settings", MODE_PRIVATE)
         val pingMode = prefs.getString("ping_mode", "off") ?: "off"
-        val target = prefs.getString("ping_target", "1.1.1.1:80") ?: "1.1.1.1:80"
+        val pm = (prefs.getString("ping_method", "STUN") ?: "STUN").uppercase()
+        val defT = when (pm) { "STUN" -> "stun.cloudflare.com:3478"; "DNS" -> "1.1.1.1:53"; "TCP" -> "1.1.1.1:80"; else -> "http://connectivitycheck.gstatic.com/generate_204" }
+        val target = prefs.getString("ping_target", defT) ?: defT
         val interval = prefs.getInt("ping_interval", 5)
         val timeout = prefs.getInt("ping_timeout", 5)
         val threshold = prefs.getInt("ping_threshold", 2)
@@ -701,6 +717,8 @@ class MainActivity : AppCompatActivity() {
             else -> "Auto Ping nonaktif. Reconnect tetap dipantau otomatis lewat SSH Keep-alive & status jaringan."
         }
 
+        valPingMethod.text = pm
+        lblPingTarget.text = "Target $pm"
         valPingTarget.text = target
         valPingInterval.text = "$interval detik"
         valPingTimeout.text = "$timeout detik"
