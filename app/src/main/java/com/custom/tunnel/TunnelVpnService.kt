@@ -625,17 +625,6 @@ class TunnelVpnService : VpnService() {
         stopSelf()
     }
 
-    override fun onDestroy() {
-        sessionToken.incrementAndGet()
-        shouldKeepRunning = false
-        updateState(STATE_DISCONNECTED)
-        unregisterNetworkWatcher()
-        tunnelJob?.cancel()
-        cleanupAllResources()
-        releaseWakeLock()
-        super.onDestroy()
-    }
-
     override fun onRevoke() {
         TunnelLogger.log("Izin VPN dicabut sistem.", "#EF5350")
         stopTunnel(userInitiated = true)
