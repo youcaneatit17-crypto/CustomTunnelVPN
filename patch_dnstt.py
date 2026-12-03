@@ -1,117 +1,101 @@
-import re
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
 
-# 1. Tambah konstanta RRType DNSKEY (48), SVCB (64), HTTPS (65) di dns/dns.go
+# 1. Tambah konstanta RRType NULL (10), DNSKEY (48), SVCB (64), HTTPS (65)
 dns_go = root / "dns" / "dns.go"
 txt = dns_go.read_text()
-txt = re.sub(
-    r'(RRTypeTXT\s+RRType\s*=\s*16)',
-    r'\1\n\tRRTypeDNSKEY RRType = 48\n\tRRTypeSVCB   RRType = 64\n\tRRTypeHTTPS  RRType = 65',
-    txt,
-    count=1,
-)
-txt = re.sub(
-    r'(case RRTypeTXT:\s*return "TXT")',
-    r'\1\n\tcase RRTypeDNSKEY:\n\t\treturn "DNSKEY"\n\tcase RRTypeSVCB:\n\t\treturn "SVCB"\n\tcase RRTypeHTTPS:\n\t\treturn "HTTPS"',
-    txt,
-    count=1,
+assert "RRTypeTXT = 16" in txt, "RRTypeTXT tidak ditemukan di dns/dns.go"
+txt = txt.replace(
+    "RRTypeTXT = 16",
+    "RRTypeNULL   = 10\n\tRRTypeTXT    = 16\n\tRRTypeDNSKEY = 48\n\tRRTypeSVCB   = 64\n\tRRTypeHTTPS  = 65",
+    1,
 )
 dns_go.write_text(txt)
 
 # 2. Tambah flag -type dan KCP window 128 di dnstt-client/main.go
 main_go = root / "dnstt-client" / "main.go"
 txt = main_go.read_text()
+assert "flag.Parse()" in txt, "flag.Parse() tidak ditemukan"
+assert "pconn = NewDNSPacketConn(pconn, remoteAddr, domain)" in txt, "NewDNSPacketConn call tidak ditemukan"
 txt = txt.replace(
-    'flag.Parse()',
+    "conn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)",
+    "conn.SetWindowSize(128, 128)",
+    1,
+)
+txt = txt.replace(
+    "flag.Parse()",
     'dnsType := flag.String("type", "NULL", "DNS record type (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)")\n\tflag.Parse()',
     1,
 )
-txt = re.sub(
-    r'NewDNSPacketConn\(([^)]+)\)',
-    r'NewDNSPacketConn(\1, *dnsType)',
-    txt,
-    count=1,
+txt = txt.replace(
+    "pconn = NewDNSPacketConn(pconn, remoteAddr, domain)",
+    "pconn = NewDNSPacketConn(pconn, remoteAddr, domain, *dnsType)",
+    1,
 )
-txt = re.sub(r'SetWindowSize\(\s*32\s*,\s*32\s*\)', 'SetWindowSize(128, 128)', txt)
 main_go.write_text(txt)
 
-# 3. Patch query sender & response parser untuk SVCB, HTTPS, DNSKEY, NULL, TXT di dnstt-client/dns.go
+# 3. Patch query sender & response parser di dnstt-client/dns.go
 client_dns = root / "dnstt-client" / "dns.go"
 txt = client_dns.read_text()
 
+old_decode = """\tif answer.Type != dns.RRTypeTXT {
+\t\t// We only support TYPE == TXT.
+\t\treturn nil
+\t}
+\tpayload, err := dns.DecodeRDataTXT(answer.Data)
+\tif err != nil {
+\t\treturn nil
+\t}
+
+\treturn payload"""
+
+assert old_decode in txt, "Blok DecodeRDataTXT tidak ditemukan di dnstt-client/dns.go"
+assert "Type:  dns.RRTypeTXT," in txt, "Type: dns.RRTypeTXT tidak ditemukan di send()"
+
 txt = txt.replace(
     '"bytes"',
-    '"bytes"\n\t"encoding/binary"\n\t"strings"\n\t"sync/atomic"',
+    '"bytes"\n\t"strings"\n\t"sync/atomic"',
     1,
 )
-
 txt = txt.replace(
-    'domain     dns.Name',
-    'domain     dns.Name\n\trrTypes    []dns.RRType\n\trrIdx      uint32',
+    "domain   dns.Name",
+    "domain   dns.Name\n\trrTypes  []uint16\n\trrIdx    uint32",
     1,
 )
-
 txt = txt.replace(
-    'func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, mtu int) *DNSPacketConn {',
-    'func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, mtu int, dnsType string) *DNSPacketConn {',
+    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name) *DNSPacketConn {",
+    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string) *DNSPacketConn {",
     1,
 )
-
 txt = txt.replace(
-    'domain:          domain,',
-    'domain:          domain,\n\t\trrTypes:         parseDNSTypes(dnsType),',
+    "domain:          domain,",
+    "domain:          domain,\n\t\trrTypes:         parseDNSTypes(dnsType),",
     1,
 )
-
-txt = txt.replace(
-    'Type:  dns.RRTypeTXT,',
-    'Type:  c.nextRRType(),',
-    1,
-)
-
-old_loop = """\t\tfor _, rr := range resp.Answer {
-\t\t\tif rr.Type != dns.RRTypeTXT {
-\t\t\t\tcontinue
-\t\t\t}
-\t\t\ttxt, ok := rr.Data.(dns.RDataTXT)
-\t\t\tif !ok {
-\t\t\t\tcontinue
-\t\t\t}
-\t\t\tpayload := bytes.Join(txt, nil)"""
-
-new_loop = """\t\tfor _, rr := range resp.Answer {
-\t\t\tpayload, ok := extractDNSTTPayload(rr)
-\t\t\tif !ok {
-\t\t\t\tcontinue
-\t\t\t}"""
-
-assert old_loop in txt, "Target loop di dnstt-client/dns.go tidak ditemukan"
-txt = txt.replace(old_loop, new_loop, 1)
+txt = txt.replace(old_decode, "\treturn extractDNSTTPayload(answer)", 1)
+txt = txt.replace("Type:  dns.RRTypeTXT,", "Type:  c.nextRRType(),", 1)
 
 helper_code = """
-var _ = bytes.MinRead
-
-func parseDNSTypes(t string) []dns.RRType {
+func parseDNSTypes(t string) []uint16 {
 \tswitch strings.ToUpper(strings.TrimSpace(t)) {
 \tcase "AUTO":
-\t\treturn []dns.RRType{dns.RRTypeNULL, dns.RRTypeSVCB, dns.RRTypeHTTPS, dns.RRTypeDNSKEY, dns.RRTypeTXT}
+\t\treturn []uint16{dns.RRTypeNULL, dns.RRTypeSVCB, dns.RRTypeHTTPS, dns.RRTypeDNSKEY, dns.RRTypeTXT}
 \tcase "TXT":
-\t\treturn []dns.RRType{dns.RRTypeTXT}
+\t\treturn []uint16{dns.RRTypeTXT}
 \tcase "SVCB":
-\t\treturn []dns.RRType{dns.RRTypeSVCB}
+\t\treturn []uint16{dns.RRTypeSVCB}
 \tcase "HTTPS":
-\t\treturn []dns.RRType{dns.RRTypeHTTPS}
+\t\treturn []uint16{dns.RRTypeHTTPS}
 \tcase "DNSKEY":
-\t\treturn []dns.RRType{dns.RRTypeDNSKEY}
+\t\treturn []uint16{dns.RRTypeDNSKEY}
 \tdefault:
-\t\treturn []dns.RRType{dns.RRTypeNULL}
+\t\treturn []uint16{dns.RRTypeNULL}
 \t}
 }
 
-func (c *DNSPacketConn) nextRRType() dns.RRType {
+func (c *DNSPacketConn) nextRRType() uint16 {
 \tif len(c.rrTypes) == 0 {
 \t\treturn dns.RRTypeNULL
 \t}
@@ -137,61 +121,57 @@ func skipWireName(b []byte, off int) (int, bool) {
 \treturn 0, false
 }
 
-func extractDNSTTPayload(rr dns.RR) ([]byte, bool) {
-\tswitch rr.Type {
+func extractDNSTTPayload(answer dns.RR) []byte {
+\tswitch answer.Type {
 \tcase dns.RRTypeTXT:
-\t\ttxt, ok := rr.Data.(dns.RDataTXT)
-\t\tif !ok {
-\t\t\treturn nil, false
+\t\tpayload, err := dns.DecodeRDataTXT(answer.Data)
+\t\tif err != nil {
+\t\t\treturn nil
 \t\t}
-\t\treturn bytes.Join(txt, nil), true
+\t\treturn payload
 \tcase dns.RRTypeNULL:
-\t\traw, ok := rr.Data.(dns.RDataUnknown)
-\t\tif !ok {
-\t\t\treturn nil, false
-\t\t}
-\t\treturn []byte(raw), true
+\t\treturn answer.Data
 \tcase dns.RRTypeDNSKEY:
-\t\traw, ok := rr.Data.(dns.RDataUnknown)
-\t\tif !ok || len(raw) < 5 {
-\t\t\treturn nil, false
+\t\traw := answer.Data
+\t\tif len(raw) < 5 {
+\t\t\treturn nil
 \t\t}
 \t\toff, ok := skipWireName(raw, 4)
 \t\tif !ok || off > len(raw) {
-\t\t\treturn nil, false
+\t\t\treturn nil
 \t\t}
-\t\treturn []byte(raw[off:]), true
+\t\treturn raw[off:]
 \tcase dns.RRTypeSVCB, dns.RRTypeHTTPS:
-\t\traw, ok := rr.Data.(dns.RDataUnknown)
-\t\tif !ok || len(raw) < 4 {
-\t\t\treturn nil, false
+\t\traw := answer.Data
+\t\tif len(raw) < 4 {
+\t\t\treturn nil
 \t\t}
 \t\toff, ok := skipWireName(raw, 2)
 \t\tif !ok {
-\t\t\treturn nil, false
+\t\t\treturn nil
 \t\t}
 \t\tfor off+4 <= len(raw) {
 \t\t\tkey := binary.BigEndian.Uint16(raw[off : off+2])
 \t\t\tvlen := int(binary.BigEndian.Uint16(raw[off+2 : off+4]))
 \t\t\toff += 4
 \t\t\tif off+vlen > len(raw) {
-\t\t\t\treturn nil, false
+\t\t\t\treturn nil
 \t\t\t}
 \t\t\tif key == 0xff00 {
 \t\t\t\tval := raw[off : off+vlen]
 \t\t\t\tif len(val) >= 1 && val[0] == 0x01 {
-\t\t\t\t\treturn []byte(val[1:]), true
+\t\t\t\t\treturn val[1:]
 \t\t\t\t}
-\t\t\t\treturn []byte(val), true
+\t\t\t\treturn val
 \t\t\t}
 \t\t\toff += vlen
 \t\t}
-\t\treturn nil, false
+\t\treturn nil
 \tdefault:
-\t\treturn nil, false
+\t\treturn nil
 \t}
 }
 """
 
 client_dns.write_text(txt + "\n" + helper_code)
-print("patch_dnstt.py berhasil disiapkan")
+print("OK: patch_dnstt.py berhasil diterapkan ke", root)
