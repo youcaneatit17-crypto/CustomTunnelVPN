@@ -17,11 +17,11 @@ dns_go.write_text(txt)
 # 2. Tambah flag -type dan KCP window 128 di dnstt-client/main.go
 main_go = root / "dnstt-client" / "main.go"
 txt = main_go.read_text()
-assert 'windowSize := flag.Int("window", 512, "KCP window")\n\tqnameLimit := flag.Int("qname", 0, "QNAME limit")\n\tedns0Limit := flag.Int("edns0", 0, "EDNS0 limit")\n\t_ = qnameLimit\n\tflag.Parse()' in txt, "flag.Parse() tidak ditemukan"
+assert "flag.Parse()" in txt, "flag.Parse() tidak ditemukan"
 assert "pconn = NewDNSPacketConn(pconn, remoteAddr, domain)" in txt, "NewDNSPacketConn call tidak ditemukan"
 txt = txt.replace(
     "conn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)",
-    "w := *windowSize; if w < 64 { w = 64 }; if w > 1024 { w = 1024 }; conn.SetWindowSize(w, w)",
+    "conn.SetWindowSize(128, 128)",
     1,
 )
 txt = txt.replace(
@@ -55,7 +55,7 @@ assert old_decode in txt, "Blok DecodeRDataTXT tidak ditemukan di dnstt-client/d
 assert "Type:  dns.RRTypeTXT," in txt, "Type: dns.RRTypeTXT tidak ditemukan di send()"
 
 txt = txt.replace(
-    '"bytes"\n\t"fmt"',
+    '"bytes"',
     '"bytes"\n\t"strings"\n\t"sync/atomic"',
     1,
 )
@@ -76,7 +76,7 @@ txt = txt.replace(
 )
 txt = txt.replace(old_decode, "\treturn extractDNSTTPayload(answer)", 1)
 txt = txt.replace("Type:  dns.RRTypeTXT,", "Type:  c.nextRRType(),", 1)
-txt = txt.replace("Class: 4096,", '"Class: " + fmt.Sprintf("%d", func() int { if *edns0Limit >= 512 && *edns0Limit <= 1232 { return *edns0Limit }; return 1200 }()) + ","', 1)
+txt = txt.replace("Class: 4096,", "Class: 1200,", 1)
 
 helper_code = """
 func parseDNSTypes(t string) []uint16 {
