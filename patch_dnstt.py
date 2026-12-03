@@ -14,29 +14,36 @@ txt = txt.replace(
 )
 dns_go.write_text(txt)
 
-# 2. Tambah flag -type dan KCP window 128 di dnstt-client/main.go
+# 2. Tambah flag package-level (-window, -qname, -edns0) & flag -type di dnstt-client/main.go
 main_go = root / "dnstt-client" / "main.go"
 txt = main_go.read_text()
+assert "func main()" in txt, "func main() tidak ditemukan"
 assert "flag.Parse()" in txt, "flag.Parse() tidak ditemukan"
 assert "pconn = NewDNSPacketConn(pconn, remoteAddr, domain)" in txt, "NewDNSPacketConn call tidak ditemukan"
+
+txt = txt.replace(
+    "func main()",
+    'var (\n\twindowSize = flag.Int("window", 512, "KCP window size")\n\tqnameLimit = flag.Int("qname", 0, "Max QNAME wire length (0=default)")\n\tedns0Limit = flag.Int("edns0", 0, "Max EDNS0 UDP payload size (0=default)")\n)\n\nfunc main()',
+    1,
+)
 txt = txt.replace(
     "conn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)",
-    "w := *windowSize; if w < 64 { w = 64 }; if w > 1024 { w = 1024 }; conn.SetWindowSize(w, w)",
+    "w := *windowSize\n\tif w < 64 {\n\t\tw = 64\n\t}\n\tif w > 1024 {\n\t\tw = 1024\n\t}\n\tconn.SetWindowSize(w, w)",
     1,
 )
 txt = txt.replace(
     "flag.Parse()",
-    'windowSize := flag.Int("window", 512, "KCP window")\n\tqnameLimit := flag.Int("qname", 0, "QNAME limit")\n\tedns0Limit := flag.Int("edns0", 0, "EDNS0 limit")\n\tdnsType := flag.String("type", "NULL", "DNS record type (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)")\n\tflag.Parse()',
+    'dnsType := flag.String("type", "NULL", "DNS record type (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)")\n\tflag.Parse()',
     1,
 )
 txt = txt.replace(
     "pconn = NewDNSPacketConn(pconn, remoteAddr, domain)",
-    "pconn = NewDNSPacketConn(pconn, remoteAddr, domain, *dnsType, *edns0Limit)\n\tif *qnameLimit > 0 && *qnameLimit < 255 { if cm := (*qnameLimit - len(domain.String()) - 2)*5/8 - 13; cm > 64 && cm < mtu { mtu = cm } }",
+    "pconn = NewDNSPacketConn(pconn, remoteAddr, domain, *dnsType, *edns0Limit, *qnameLimit)",
     1,
 )
 main_go.write_text(txt)
 
-# 3. Patch query sender & response parser di dnstt-client/dns.go
+# 3. Patch query sender, EDNS0 size, QNAME cap & response parser di dnstt-client/dns.go
 client_dns = root / "dnstt-client" / "dns.go"
 txt = client_dns.read_text()
 
@@ -66,7 +73,12 @@ txt = txt.replace(
 )
 txt = txt.replace(
     "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name) *DNSPacketConn {",
-    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string, edns0 int) *DNSPacketConn {\n\tsz := uint16(1200); if edns0 >= 512 && edns0 <= 1232 { sz = uint16(edns0) }",
+    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string, edns0 int, qname int) *DNSPacketConn {\n\tsz := uint16(1200)\n\tif edns0 >= 512 && edns0 <= 1232 {\n\t\tsz = uint16(edns0)\n\t}",
+    1,
+)
+txt = txt.replace(
+    "dnsNameCapacity(domain)",
+    "clampDNSCapacity(dnsNameCapacity(domain), domain, qname)",
     1,
 )
 txt = txt.replace(
@@ -79,6 +91,20 @@ txt = txt.replace("Type:  dns.RRTypeTXT,", "Type:  c.nextRRType(),", 1)
 txt = txt.replace("Class: 4096,", "Class: c.edns0Sz,", 1)
 
 helper_code = """
+func clampDNSCapacity(base int, domain dns.Name, qname int) int {
+\tif qname >= 120 && qname < 255 {
+\t\twireDomain := len(domain.String()) + 2
+\t\tmaxEncoded := qname - wireDomain
+\t\tif maxEncoded > 0 {
+\t\t\tcm := (maxEncoded*5)/8 - 13
+\t\t\tif cm >= 64 && cm < base {
+\t\t\t\treturn cm
+\t\t\t}
+\t\t}
+\t}
+\treturn base
+}
+
 func parseDNSTypes(t string) []uint16 {
 \tswitch strings.ToUpper(strings.TrimSpace(t)) {
 \tcase "AUTO":
