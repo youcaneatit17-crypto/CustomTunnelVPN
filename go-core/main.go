@@ -1275,11 +1275,15 @@ func main() {
 		}()
 	} else if mgr != nil {
 		go func() {
-			ticker := time.NewTicker(time.Duration(*keepaliveSec) * time.Second)
+			interval := time.Duration(*keepaliveSec) * time.Second
+			if interval < 15*time.Second {
+				interval = 15 * time.Second
+			}
+			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 			stalledCount := 0
 			for range ticker.C {
-				if mgr.isBusy() || mgr.refreshing.Load() {
+				if mgr.isBusy() || mgr.refreshing.Load() || time.Since(time.Unix(0, lastServerRxNs.Load())) < 25*time.Second {
 					stalledCount = 0
 					continue
 				}
@@ -1299,12 +1303,13 @@ func main() {
 						stalledCount++
 					} else {
 						stalledCount = 0
+						lastServerRxNs.Store(time.Now().UnixNano())
 					}
-				case <-time.After(6 * time.Second):
+				case <-time.After(15 * time.Second):
 					stalledCount++
 				}
 
-				if stalledCount >= 10 {
+				if stalledCount >= 20 {
 					stalledCount = 0
 					mgr.refresh("Auto-Heal: jalur SlowDNS melambat, menyegarkan sesi...")
 				}

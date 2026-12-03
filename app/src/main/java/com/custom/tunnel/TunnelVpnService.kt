@@ -459,6 +459,7 @@ class TunnelVpnService : VpnService() {
             pingJob = launch {
                 val socksProxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", localSocksPort))
                 var failCount = 0
+                var lastRxBytes = android.net.TrafficStats.getTotalRxBytes()
 
                 while (isActive && shouldKeepRunning) {
                     val prefs = getSharedPreferences("app_settings", MODE_PRIVATE)
@@ -471,17 +472,28 @@ class TunnelVpnService : VpnService() {
                     delay(intervalSec * 1000L)
                     if (pingMode == "off") {
                         failCount = 0
+                        lastRxBytes = android.net.TrafficStats.getTotalRxBytes()
                         continue
                     }
 
+                    val curRxBytes = android.net.TrafficStats.getTotalRxBytes()
+                    if (curRxBytes > lastRxBytes + 2048L) {
+                        lastRxBytes = curRxBytes
+                        failCount = 0
+                        continue
+                    }
+                    lastRxBytes = curRxBytes
+
                     val (targetHost, targetPort) = parsePingTarget(rawTarget)
+                    val effectiveTimeoutMs = if (config.ns.isNotEmpty()) maxOf(timeoutSec, 15) * 1000 else timeoutSec * 1000
 
                     try {
                         val start = System.currentTimeMillis()
                         Socket(socksProxy).use { socket ->
-                            socket.connect(InetSocketAddress.createUnresolved(targetHost, targetPort), timeoutSec * 1000)
+                            socket.connect(InetSocketAddress.createUnresolved(targetHost, targetPort), effectiveTimeoutMs)
                         }
                         val ping = System.currentTimeMillis() - start
+                        lastRxBytes = android.net.TrafficStats.getTotalRxBytes()
                         if (failCount > 0) {
                             TunnelLogger.log("Auto Ping pulih ($ping ms)", "#4ADE80")
                         } else {
@@ -489,17 +501,19 @@ class TunnelVpnService : VpnService() {
                         }
                         failCount = 0
                     } catch (_: Exception) {
+                        val afterRxBytes = android.net.TrafficStats.getTotalRxBytes()
+                        if (afterRxBytes > lastRxBytes + 1024L) {
+                            lastRxBytes = afterRxBytes
+                            failCount = 0
+                            continue
+                        }
                         failCount++
                         if (pingMode == "keepalive") {
-                            TunnelLogger.log("Auto Ping timeout ($targetHost:$targetPort) ($failCount/3)", "#FFB74D")
-                            if (failCount >= 30) {
-                                failCount = 0
-                                TunnelLogger.log("Jalur tidak merespons, menyegarkan sesi SSH...", "#64B5F6")
-                                try { ctrlSockName?.let { s -> LocalSocket().use { ls -> ls.connect(LocalSocketAddress(s, LocalSocketAddress.Namespace.ABSTRACT)); ls.outputStream.write("REFRESH\n".toByteArray()); ls.outputStream.flush() } } } catch (_: Exception) {}
-                            }
+                            TunnelLogger.log("Auto Ping lambat ($targetHost:$targetPort) ($failCount)", "#FFB74D")
                         } else {
-                            TunnelLogger.log("Auto Ping gagal ($failCount/$failThreshold)", "#FFB74D")
-                            if (failCount >= maxOf(failThreshold, 20)) {
+                            val resetLimit = if (config.ns.isNotEmpty()) maxOf(failThreshold * 3, 12) else failThreshold
+                            TunnelLogger.log("Auto Ping gagal ($failCount/$resetLimit)", "#FFB74D")
+                            if (failCount >= resetLimit) {
                                 TunnelLogger.log("Ambang kegagalan Auto Ping tercapai, mereset koneksi...", "#EF5350")
                                 if (isTokenValid()) updateState(STATE_CONNECTING)
                                 sessionBroken.complete(Unit)
