@@ -352,6 +352,7 @@ class TunnelVpnService : VpnService() {
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
                             val msg = line ?: continue
+                            if (msg.contains("begin stream ") || msg.contains("end stream ")) continue
                             if (msg == "READY_CONNECTED") {
                                 connectedDeferred.complete(true)
                             } else {
