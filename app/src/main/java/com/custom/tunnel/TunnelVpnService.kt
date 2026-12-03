@@ -24,6 +24,7 @@ import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class TunnelVpnService : VpnService() {
 
@@ -36,6 +37,7 @@ class TunnelVpnService : VpnService() {
     private var ctrlSockName: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastConfig: TunnelConfig? = null
+    private val sessionToken = AtomicLong(0L)
 
     @Volatile
     private var activeNetworkHandle: Long = -1L
@@ -68,26 +70,47 @@ class TunnelVpnService : VpnService() {
         const val STATE_CONNECTED = 2
         @Volatile var connectionState = STATE_DISCONNECTED
         @Volatile var shouldKeepRunning = false
+        var onStateChanged: ((Int) -> Unit)? = null
 
         const val ACTION_START = "ACTION_START"
         const val ACTION_STOP = "ACTION_STOP"
         const val ACTION_REFRESH = "ACTION_REFRESH"
+        const val ACTION_REBUILD_TUN = "ACTION_REBUILD_TUN"
+
+        fun updateState(newState: Int) {
+            connectionState = newState
+            isRunning = (newState != STATE_DISCONNECTED)
+            onStateChanged?.invoke(newState)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val act = intent?.action
+        if (act == null) {
+            stopTunnel(userInitiated = false)
+            return START_NOT_STICKY
+        }
+        when (act) {
             ACTION_STOP -> {
                 stopTunnel(userInitiated = true)
                 return START_NOT_STICKY
             }
             ACTION_REFRESH -> {
                 triggerRestartNow("Memulai ulang koneksi...")
-                return START_STICKY
+                return START_NOT_STICKY
+            }
+            ACTION_REBUILD_TUN -> {
+                if (shouldKeepRunning) {
+                    try { vpnInterface?.close() } catch (_: Exception) {}
+                    vpnInterface = null
+                    triggerRestartNow("Menerapkan ulang aturan Split Tunnel...")
+                }
+                return START_NOT_STICKY
             }
         }
 
-        if (shouldKeepRunning && tunnelJob?.isActive == true) {
-            return START_STICKY
+        if (shouldKeepRunning && connectionState != STATE_DISCONNECTED && tunnelJob?.isActive == true) {
+            return START_NOT_STICKY
         }
 
         val appPrefs = getSharedPreferences("app_settings", MODE_PRIVATE)
@@ -119,32 +142,34 @@ class TunnelVpnService : VpnService() {
         )
         lastConfig = config
 
+        cleanupAllResources()
+        val token = sessionToken.incrementAndGet()
         acquireWakeLock()
         startForegroundNotification("Menghubungkan ${config.profileName}...")
         shouldKeepRunning = true
-        isRunning = true
-        connectionState = STATE_CONNECTING
+        updateState(STATE_CONNECTING)
 
         registerNetworkWatcher()
-        startSupervisorLoop(config)
+        startSupervisorLoop(config, token)
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun triggerRestartNow(reason: String) {
         if (!shouldKeepRunning) return
+        val token = sessionToken.incrementAndGet()
         TunnelLogger.log(reason, "#64B5F6")
-        connectionState = STATE_CONNECTING
+        updateState(STATE_CONNECTING)
         tunnelJob?.cancel()
         cleanupCoreProcessOnly()
-        lastConfig?.let { startSupervisorLoop(it) }
+        lastConfig?.let { startSupervisorLoop(it, token) }
     }
 
-    private fun startSupervisorLoop(config: TunnelConfig) {
+    private fun startSupervisorLoop(config: TunnelConfig, token: Long) {
         tunnelJob?.cancel()
         tunnelJob = serviceScope.launch {
             var attempt = 0
-            while (shouldKeepRunning && isActive) {
+            while (shouldKeepRunning && sessionToken.get() == token && isActive) {
                 attempt++
                 val autoReconnect = getSharedPreferences("app_settings", MODE_PRIVATE)
                     .getBoolean("auto_reconnect", true)
@@ -155,24 +180,24 @@ class TunnelVpnService : VpnService() {
                         stopTunnel(userInitiated = false)
                         break
                     }
-                    connectionState = STATE_CONNECTING
+                    if (sessionToken.get() == token) updateState(STATE_CONNECTING)
                     val backoffMs = if (attempt == 2) 1200L else ((attempt - 1) * 1800L).coerceAtMost(8000L)
                     TunnelLogger.log("Menyambung ulang (#$attempt) dalam ${backoffMs / 1000.0}s...", "#FFB74D")
                     updateNotification("Menyambung ulang (#$attempt)...")
                     delay(backoffMs)
-                    if (!shouldKeepRunning) break
+                    if (!shouldKeepRunning || sessionToken.get() != token) break
                 }
 
-                while (shouldKeepRunning && isActive && !isNetworkAvailable()) {
+                while (shouldKeepRunning && sessionToken.get() == token && isActive && !isNetworkAvailable()) {
                     updateNotification("Menunggu jaringan...")
                     delay(1500)
                 }
-                if (!shouldKeepRunning) break
+                if (!shouldKeepRunning || sessionToken.get() != token) break
 
-                val sessionCleanExit = runSingleTunnelSession(config)
+                val sessionCleanExit = runSingleTunnelSession(config, token)
                 cleanupCoreProcessOnly()
 
-                if (!shouldKeepRunning) break
+                if (!shouldKeepRunning || sessionToken.get() != token) break
 
                 if (sessionCleanExit) {
                     attempt = 1
@@ -181,7 +206,8 @@ class TunnelVpnService : VpnService() {
         }
     }
 
-    private suspend fun runSingleTunnelSession(config: TunnelConfig): Boolean = coroutineScope {
+    private suspend fun runSingleTunnelSession(config: TunnelConfig, token: Long): Boolean = coroutineScope {
+        fun isTokenValid(): Boolean = shouldKeepRunning && sessionToken.get() == token
         var pingJob: Job? = null
         var logJob: Job? = null
         val sessionBroken = CompletableDeferred<Unit>()
@@ -276,9 +302,9 @@ class TunnelVpnService : VpnService() {
                     if (!connectedDeferred.isCompleted) {
                         connectedDeferred.complete(false)
                     }
-                    if (shouldKeepRunning) {
+                    if (isTokenValid()) {
                         TunnelLogger.log("Sesi core terhenti.", "#EF5350")
-                        connectionState = STATE_CONNECTING
+                        updateState(STATE_CONNECTING)
                         sessionBroken.complete(Unit)
                     }
                 }
@@ -290,7 +316,11 @@ class TunnelVpnService : VpnService() {
                 throw IllegalStateException("Handshake $protoLabel gagal atau timeout")
             }
 
-            val pfd = vpnInterface ?: Builder().apply {
+            if (!isTokenValid()) return@coroutineScope false
+            try { vpnInterface?.close() } catch (_: Exception) {}
+            vpnInterface = null
+
+            val pfd = Builder().apply {
                 setSession("Custom Tunnel (${config.profileName})")
                 setMtu(vpnMtu)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) { setMetered(false) }
@@ -340,8 +370,11 @@ class TunnelVpnService : VpnService() {
                 }
             }.establish()
                 ?.also {
+                    if (!isTokenValid()) {
+                        try { it.close() } catch (_: Exception) {}
+                        return@coroutineScope false
+                    }
                     vpnInterface = it
-                    connectionState = STATE_CONNECTED
                 }
                 ?: throw IllegalStateException("Gagal membuat antarmuka TUN Android")
 
@@ -352,7 +385,11 @@ class TunnelVpnService : VpnService() {
                 clientSocket.outputStream.flush()
             }
 
-            connectionState = STATE_CONNECTED
+            if (!isTokenValid()) {
+                cleanupAllResources()
+                return@coroutineScope false
+            }
+            updateState(STATE_CONNECTED)
             wasConnected = true
             updateNotification("Terhubung • ${config.profileName}")
             TunnelLogger.log("TUN aktif (10.0.0.2/24, MTU $vpnMtu) -> SOCKS5 127.0.0.1:$localSocksPort", "#4ADE80")
@@ -405,7 +442,7 @@ class TunnelVpnService : VpnService() {
                             TunnelLogger.log("Auto Ping gagal ($failCount/$failThreshold)", "#FFB74D")
                             if (failCount >= maxOf(failThreshold, 20)) {
                                 TunnelLogger.log("Ambang kegagalan Auto Ping tercapai, mereset koneksi...", "#EF5350")
-                                connectionState = STATE_CONNECTING
+                                if (isTokenValid()) updateState(STATE_CONNECTING)
                                 sessionBroken.complete(Unit)
                                 break
                             }
@@ -571,21 +608,32 @@ class TunnelVpnService : VpnService() {
 
     @Synchronized
     private fun stopTunnel(userInitiated: Boolean = true) {
-        if (!shouldKeepRunning && !isRunning) return
+        val wasActive = shouldKeepRunning || isRunning || connectionState != STATE_DISCONNECTED
+        sessionToken.incrementAndGet()
         shouldKeepRunning = false
-        isRunning = false
-        connectionState = STATE_DISCONNECTED
+        updateState(STATE_DISCONNECTED)
 
         unregisterNetworkWatcher()
         tunnelJob?.cancel()
         cleanupAllResources()
         releaseWakeLock()
 
-        if (userInitiated) {
+        if (userInitiated && wasActive) {
             TunnelLogger.log("Koneksi VPN dihentikan.", "#EF5350")
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    override fun onDestroy() {
+        sessionToken.incrementAndGet()
+        shouldKeepRunning = false
+        updateState(STATE_DISCONNECTED)
+        unregisterNetworkWatcher()
+        tunnelJob?.cancel()
+        cleanupAllResources()
+        releaseWakeLock()
+        super.onDestroy()
     }
 
     override fun onRevoke() {

@@ -294,6 +294,10 @@ class MainActivity : AppCompatActivity() {
             override fun onTabReselected(tab: TabLayout.Tab?) {}
         })
 
+        TunnelVpnService.onStateChanged = {
+            uiHandler.post { updateButtonState() }
+        }
+
         TunnelLogger.onLogUpdated = {
             uiHandler.post {
                 updateButtonState()
@@ -308,12 +312,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnConnect.setOnClickListener {
-            if (TunnelVpnService.isRunning) {
+            if (TunnelVpnService.connectionState != TunnelVpnService.STATE_DISCONNECTED) {
+                TunnelVpnService.shouldKeepRunning = false
+                TunnelVpnService.updateState(TunnelVpnService.STATE_DISCONNECTED)
+                updateButtonState()
                 val stopIntent = Intent(this, TunnelVpnService::class.java).apply {
                     action = TunnelVpnService.ACTION_STOP
                 }
                 startService(stopIntent)
-                updateButtonState()
             } else {
                 val active = getActiveProfile()
                 if (active == null) {
@@ -597,9 +603,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<LinearLayout>(R.id.btnSelectSplitMode).setOnClickListener { showSplitModeDialog() }
         btnClearSelectedApps.setOnClickListener {
             getSharedPreferences("split_tunnel", MODE_PRIVATE).edit()
-                .putStringSet("packages", emptySet()).apply()
+                .putStringSet("packages", emptySet()).commit()
             refreshAllSettingsLabels()
             filterInstalledApps()
+            notifySplitTunnelChanged()
             Toast.makeText(this, "Pilihan aplikasi dibersihkan", Toast.LENGTH_SHORT).show()
         }
         btnFilterUserApps.setOnClickListener {
@@ -1517,13 +1524,23 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Mode")
             .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
-                prefs.edit().putString("mode", keys[which]).apply()
+                prefs.edit().putString("mode", keys[which]).commit()
                 updateSplitTunnelLabels()
                 filterInstalledApps()
+                notifySplitTunnelChanged()
                 dialog.dismiss()
             }
             .setNegativeButton("Batal", null)
             .show()
+    }
+
+    private fun notifySplitTunnelChanged() {
+        if (TunnelVpnService.connectionState != TunnelVpnService.STATE_DISCONNECTED) {
+            val i = Intent(this, TunnelVpnService::class.java).apply {
+                action = TunnelVpnService.ACTION_REBUILD_TUN
+            }
+            startService(i)
+        }
     }
 
     private fun updateSplitTunnelLabels() {
@@ -1627,8 +1644,14 @@ class MainActivity : AppCompatActivity() {
                     setOnCheckedChangeListener { _, isChecked ->
                         val cur = (prefs.getStringSet("packages", emptySet()) ?: emptySet()).toMutableSet()
                         if (isChecked) cur.add(app.pkg) else cur.remove(app.pkg)
-                        prefs.edit().putStringSet("packages", cur).apply()
+                        val editor = prefs.edit().putStringSet("packages", cur)
+                        val curMode = prefs.getString("mode", "all") ?: "all"
+                        if (isChecked && curMode == "all") {
+                            editor.putString("mode", "exclude")
+                        }
+                        editor.commit()
                         updateSplitTunnelLabels()
+                        notifySplitTunnelChanged()
                     }
                 }
 
@@ -1715,6 +1738,11 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Exception) {}
         tvLocalIp.text = "127.0.0.1"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateButtonState()
     }
 
     private fun updateButtonState() {
