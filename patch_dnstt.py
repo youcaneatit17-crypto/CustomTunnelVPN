@@ -76,6 +76,7 @@ txt = txt.replace(
 )
 txt = txt.replace(old_decode, "\treturn extractDNSTTPayload(answer)", 1)
 txt = txt.replace("Type:  dns.RRTypeTXT,", "Type:  c.nextRRType(),", 1)
+txt = txt.replace("Class: 4096,", "Class: 1200,", 1)
 
 helper_code = """
 func parseDNSTypes(t string) []uint16 {
