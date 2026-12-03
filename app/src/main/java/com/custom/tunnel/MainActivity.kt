@@ -219,7 +219,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when (currentNav) {
                     "editor" -> switchNav("profil")
-                    "settings_autoping", "settings_vpn", "settings_tunnel", "settings_slowdns", "settings_apps" -> switchNav("pengaturan")
+                    "settings_autoping", "settings_vpn", "settings_tunnel", "settings_slowdns", "settings_apps", "settings_guide" -> switchNav("pengaturan")
                     "profil", "pengaturan" -> switchNav("beranda")
                     else -> finish()
                 }
@@ -234,7 +234,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.menuItemSlowDns)?.setOnClickListener { switchNav("settings_slowdns") }; findViewById<Switch>(R.id.swSdMultiLogin)?.setOnCheckedChangeListener { _, b -> getSharedPreferences("app_settings", MODE_PRIVATE).edit().putBoolean("slowdns_multi_login", b).apply(); refreshAllSettingsLabels() }; findViewById<Switch>(R.id.swSdAutoCal)?.setOnCheckedChangeListener { _, b -> getSharedPreferences("app_settings", MODE_PRIVATE).edit().putBoolean("slowdns_auto_calibrate", b).apply(); refreshAllSettingsLabels() }; findViewById<View>(R.id.sdRowSession)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(p.getInt("slowdns_sessions", 1).toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Session (1 - 8)").setView(inp).setPositiveButton("Simpan") { _, _ -> p.edit().putInt("slowdns_sessions", (inp.text.toString().toIntOrNull() ?: 1).coerceIn(1, 8)).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() }; findViewById<View>(R.id.sdRowKcpWindow)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(p.getInt("slowdns_kcp_window", 512).toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("KCP Window (64 - 1024)").setView(inp).setPositiveButton("Simpan") { _, _ -> p.edit().putInt("slowdns_kcp_window", (inp.text.toString().toIntOrNull() ?: 512).coerceIn(64, 1024)).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() }; findViewById<View>(R.id.sdRowQname)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val cur = p.getInt("slowdns_qname_limit", 0); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "0 = Bawaan (120 - 255)"; if (cur > 0) setText(cur.toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Batas QNAME (0 = Bawaan, 120 - 255)").setView(inp).setPositiveButton("Simpan") { _, _ -> val r = inp.text.toString().trim().toIntOrNull() ?: 0; p.edit().putInt("slowdns_qname_limit", if (r <= 0) 0 else r.coerceIn(120, 255)).apply(); refreshAllSettingsLabels() }.setNeutralButton("Bawaan") { _, _ -> p.edit().putInt("slowdns_qname_limit", 0).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() }; findViewById<View>(R.id.sdRowEdns0)?.setOnClickListener { val p = getSharedPreferences("app_settings", MODE_PRIVATE); val cur = p.getInt("slowdns_edns0_limit", 0); val inp = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "0 = Bawaan (512 - 1232)"; if (cur > 0) setText(cur.toString()) }; AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Batas EDNS0 (0 = Bawaan, 512 - 1232)").setView(inp).setPositiveButton("Simpan") { _, _ -> val r = inp.text.toString().trim().toIntOrNull() ?: 0; p.edit().putInt("slowdns_edns0_limit", if (r <= 0) 0 else r.coerceIn(512, 1232)).apply(); refreshAllSettingsLabels() }.setNeutralButton("Bawaan") { _, _ -> p.edit().putInt("slowdns_edns0_limit", 0).apply(); refreshAllSettingsLabels() }.setNegativeButton("Batal", null).show() };
         btnBackFromSettings.setOnClickListener {
             when (currentNav) {
-                "settings_autoping", "settings_vpn", "settings_tunnel", "settings_slowdns", "settings_apps" -> switchNav("pengaturan")
+                "settings_autoping", "settings_vpn", "settings_tunnel", "settings_slowdns", "settings_apps", "settings_guide" -> switchNav("pengaturan")
                 else -> switchNav("beranda")
             }
         }
@@ -468,6 +468,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<LinearLayout>(R.id.menuItemAutoPing).setOnClickListener { switchNav("settings_autoping") }
         findViewById<LinearLayout>(R.id.menuItemSplitApps).setOnClickListener { switchNav("settings_apps") }
         findViewById<LinearLayout>(R.id.menuItemTunnelCore).setOnClickListener { switchNav("settings_tunnel") }
+        findViewById<LinearLayout>(R.id.menuItemUserGuide).setOnClickListener { switchNav("settings_guide") }
+        findViewById<Button>(R.id.btnOpenSlowDnsFromV2).setOnClickListener { switchNav("settings_slowdns") }
         findViewById<LinearLayout>(R.id.menuItemBatteryOpt).setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -710,7 +712,8 @@ class MainActivity : AppCompatActivity() {
                 "Dibatasi • Ketuk untuk menonaktifkan pembatasan baterai"
             }
         }
-        val sdMulti = prefs.getBoolean("slowdns_multi_login", false); val sdSess = prefs.getInt("slowdns_sessions", 1).coerceIn(1, 8); val sdWin = prefs.getInt("slowdns_kcp_window", 512).coerceIn(64, 1024); val sdAuto = prefs.getBoolean("slowdns_auto_calibrate", false); val sdQname = prefs.getInt("slowdns_qname_limit", 0); val sdEdns0 = prefs.getInt("slowdns_edns0_limit", 0); findViewById<Switch>(R.id.swSdMultiLogin)?.isChecked = sdMulti; findViewById<TextView>(R.id.tvSdSessionVal)?.text = sdSess.toString(); findViewById<TextView>(R.id.tvSdKcpWindowVal)?.text = sdWin.toString(); findViewById<Switch>(R.id.swSdAutoCal)?.isChecked = sdAuto; findViewById<TextView>(R.id.tvSdQnameVal)?.text = if (sdQname > 0) "$sdQname B" else "Bawaan"; findViewById<TextView>(R.id.tvSdEdns0Val)?.text = if (sdEdns0 > 0) "$sdEdns0 B" else "Bawaan"; findViewById<TextView>(R.id.tvMenuSlowDnsDesc)?.text = "Sesi $sdSess • KCP $sdWin • QNAME ${if (sdQname > 0) "${sdQname}B" else "Bawaan"} • EDNS0 ${if (sdEdns0 > 0) "${sdEdns0}B" else "Bawaan"}"; tvPingModeBanner.text = when (pingMode) {
+        val sdMulti = prefs.getBoolean("slowdns_multi_login", false); val sdSess = prefs.getInt("slowdns_sessions", 1).coerceIn(1, 8); val sdWin = prefs.getInt("slowdns_kcp_window", 512).coerceIn(64, 1024); val sdAuto = prefs.getBoolean("slowdns_auto_calibrate", false); val sdQname = prefs.getInt("slowdns_qname_limit", 0); val sdEdns0 = prefs.getInt("slowdns_edns0_limit", 0); findViewById<Switch>(R.id.swSdMultiLogin)?.isChecked = sdMulti; findViewById<TextView>(R.id.tvSdSessionVal)?.text = sdSess.toString()
+        findViewById<TextView>(R.id.tvV2RaySdSessionInfo)?.text = "Sesi aktif: $sdSess sesi (mengikuti Pengaturan -> SlowDNS)"; findViewById<TextView>(R.id.tvSdKcpWindowVal)?.text = sdWin.toString(); findViewById<Switch>(R.id.swSdAutoCal)?.isChecked = sdAuto; findViewById<TextView>(R.id.tvSdQnameVal)?.text = if (sdQname > 0) "$sdQname B" else "Bawaan"; findViewById<TextView>(R.id.tvSdEdns0Val)?.text = if (sdEdns0 > 0) "$sdEdns0 B" else "Bawaan"; findViewById<TextView>(R.id.tvMenuSlowDnsDesc)?.text = "Sesi $sdSess • KCP $sdWin • QNAME ${if (sdQname > 0) "${sdQname}B" else "Bawaan"} • EDNS0 ${if (sdEdns0 > 0) "${sdEdns0}B" else "Bawaan"}"; tvPingModeBanner.text = when (pingMode) {
             "keepalive" -> "Ping $target tiap $interval detik untuk menjaga jalur tetap hidup tanpa mereset koneksi."
             "reset" -> "Ping $target tiap $interval detik. Koneksi disambung ulang setelah $threshold kali gagal berturut-turut."
             "agresif" -> "Mode agresif: Ping $target tiap $interval detik, reset cepat setelah $threshold kali gagal."
@@ -808,6 +811,7 @@ class MainActivity : AppCompatActivity() {
         layoutSettingsVpnBehavior.visibility = View.GONE
         layoutSettingsTunnelCore.visibility = View.GONE
         layoutSettingsSlowDns.visibility = View.GONE
+        findViewById<View>(R.id.layoutSettingsGuide).visibility = View.GONE
         layoutPengaturan.visibility = View.GONE
 
         btnBackFromEditor.visibility = View.GONE
@@ -929,6 +933,16 @@ class MainActivity : AppCompatActivity() {
                 txtNavPengaturan.setTextColor(Color.parseColor("#E5E7EB"))
                 refreshAllSettingsLabels()
             }
+            "settings_guide" -> {
+                topBarMain.visibility = View.GONE
+                topBarSettings.visibility = View.VISIBLE
+                tvSettingsSubTitle.text = "Panduan & Cara Pakai"
+                tabLayout.visibility = View.GONE
+                btnConnect.hide()
+                findViewById<View>(R.id.layoutSettingsGuide).visibility = View.VISIBLE
+                pillPengaturan.setBackgroundResource(R.drawable.bg_nav_pill)
+                txtNavPengaturan.setTextColor(Color.parseColor("#E5E7EB"))
+            }
             "settings_apps" -> {
                 topBarMain.visibility = View.GONE
                 topBarSettings.visibility = View.VISIBLE
@@ -1008,19 +1022,25 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvJsonLineNumbers).text = (1..lines).joinToString("\n") { String.format("%2d |", it) }
     }
 
-    private fun readV2RayFormEditable() = V2RayConfigBuilder.EditableV2Ray(
-        remarks = etEditProfileName.text.toString().trim().ifEmpty { "V2Ray" },
-        protocol = v2Proto,
-        addressPort = findViewById<EditText>(R.id.etV2RayAddrPort).text.toString().trim(),
-        uuid = findViewById<EditText>(R.id.etV2RayUuid).text.toString().trim(),
-        security = findViewById<Spinner>(R.id.spV2RaySecurity).selectedItem?.toString() ?: "auto",
-        flow = findViewById<EditText>(R.id.etV2RayFlow).text.toString().trim(),
-        network = v2Net,
-        path = findViewById<EditText>(R.id.etV2RayPath).text.toString().trim(),
-        host = findViewById<EditText>(R.id.etV2RayHost).text.toString().trim(),
-        tls = v2Tls,
-        sni = findViewById<EditText>(R.id.etV2RaySni).text.toString().trim(), alpn = v2Alpn, fp = v2Fp, allowInsecure = v2AllowInsecure
-    )
+    private fun readV2RayFormEditable(): V2RayConfigBuilder.EditableV2Ray {
+        v2Alpn = findViewById<EditText>(R.id.etV2RayAlpn).text.toString().trim()
+        v2Fp = findViewById<Spinner>(R.id.spV2RayFp).selectedItem?.toString() ?: "chrome"
+        v2AllowInsecure = findViewById<Switch>(R.id.swV2RayAllowInsecure).isChecked
+        return V2RayConfigBuilder.EditableV2Ray(
+            remarks = etEditProfileName.text.toString().trim().ifEmpty { "V2Ray" },
+            protocol = v2Proto,
+            addressPort = findViewById<EditText>(R.id.etV2RayAddrPort).text.toString().trim(),
+            uuid = findViewById<EditText>(R.id.etV2RayUuid).text.toString().trim(),
+            security = findViewById<Spinner>(R.id.spV2RaySecurity).selectedItem?.toString() ?: "auto",
+            flow = findViewById<EditText>(R.id.etV2RayFlow).text.toString().trim(),
+            network = v2Net,
+            path = findViewById<EditText>(R.id.etV2RayPath).text.toString().trim(),
+            host = findViewById<EditText>(R.id.etV2RayHost).text.toString().trim(),
+            tls = v2Tls,
+            sni = findViewById<EditText>(R.id.etV2RaySni).text.toString().trim(),
+            alpn = v2Alpn, fp = v2Fp, allowInsecure = v2AllowInsecure
+        )
+    }
 
     private fun fillV2RayForm(e: V2RayConfigBuilder.EditableV2Ray) {
         v2Alpn = e.alpn; v2Fp = e.fp; v2AllowInsecure = e.allowInsecure
@@ -1031,9 +1051,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<EditText>(R.id.etV2RayPath).setText(e.path)
         findViewById<EditText>(R.id.etV2RayHost).setText(e.host)
         findViewById<EditText>(R.id.etV2RaySni).setText(e.sni)
+        findViewById<EditText>(R.id.etV2RayAlpn).setText(e.alpn)
+        findViewById<Switch>(R.id.swV2RayAllowInsecure).isChecked = e.allowInsecure
         val sp = findViewById<Spinner>(R.id.spV2RaySecurity)
         val opts = listOf("auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm")
         sp.setSelection(opts.indexOfFirst { it.equals(e.security, true) }.coerceAtLeast(0))
+        val spFp = findViewById<Spinner>(R.id.spV2RayFp)
+        val fpOpts = listOf("chrome", "firefox", "safari", "ios", "edge", "randomized")
+        spFp.setSelection(fpOpts.indexOfFirst { it.equals(e.fp, true) }.coerceAtLeast(0))
         refreshV2RayChips()
     }
 
@@ -1042,6 +1067,11 @@ class MainActivity : AppCompatActivity() {
         if (sp.adapter == null) {
             val opts = arrayOf("auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm")
             sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
+        }
+        val spFp = findViewById<Spinner>(R.id.spV2RayFp)
+        if (spFp.adapter == null) {
+            val fpOpts = arrayOf("chrome", "firefox", "safari", "ios", "edge", "randomized")
+            spFp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, fpOpts)
         }
         findViewById<Button>(R.id.btnV2ProtoVmess).setOnClickListener { v2Proto = "vmess"; refreshV2RayChips() }
         findViewById<Button>(R.id.btnV2ProtoVless).setOnClickListener { v2Proto = "vless"; refreshV2RayChips() }
@@ -1102,6 +1132,7 @@ class MainActivity : AppCompatActivity() {
             etEditProfileName.setText("v2ray${getProfilesArray().length() + 1}")
             spDnsType.setSelection(1); etDns.setText("8.8.8.8"); etNs.setText(""); etPubkey.setText("")
             findViewById<EditText>(R.id.etV2RaySessions).setText("6")
+            findViewById<EditText>(R.id.etV2RayBug).setText("")
             fillV2RayForm(V2RayConfigBuilder.EditableV2Ray())
         } else {
             val savedNs = profile.optString("ns", "").trim()
@@ -1114,6 +1145,7 @@ class MainActivity : AppCompatActivity() {
             findViewById<EditText>(R.id.etV2RaySessions).setText(profile.optString("sessions", "6"))
             editingProfileId = profile.optString("id")
             etEditProfileName.setText(profile.optString("name", "V2Ray"))
+            findViewById<EditText>(R.id.etV2RayBug).setText(profile.optString("v2rayBug", ""))
             val rawSavedLink = profile.optString("v2rayLink", "").trim()
             val ed = runCatching {
                 val built = V2RayConfigBuilder.build(rawSavedLink, profile.optString("v2rayBug", ""), profile.optString("v2rayHost", ""))
@@ -1222,14 +1254,15 @@ class MainActivity : AppCompatActivity() {
         if (editorProtocol == "V2Ray") {
             try {
                 val finalJson = if (v2JsonMode) findViewById<EditText>(R.id.etV2RayJsonEditor).text.toString().trim() else V2RayConfigBuilder.buildOutboundJsonFromEditable(readV2RayFormEditable())
-                val parsed = V2RayConfigBuilder.build(finalJson)
+                val bugVal = findViewById<EditText>(R.id.etV2RayBug).text.toString().trim()
+                val parsed = V2RayConfigBuilder.build(finalJson, bugVal, "")
                 val prefs = getSharedPreferences("tunnel_profiles", MODE_PRIVATE)
                 val arr = getProfilesArray()
                 val id = editingProfileId ?: System.currentTimeMillis().toString()
                 val name = etEditProfileName.text.toString().trim().ifEmpty { parsed.remarks }
                 val v2MethodStr = if (v2SlowDns) "${parsed.summaryMethod} + SlowDNS" else parsed.summaryMethod
                 val v2SessStr = (findViewById<EditText>(R.id.etV2RaySessions).text.toString().trim().toIntOrNull() ?: 6).coerceIn(1, 16).toString()
-                val obj = JSONObject().put("id", id).put("protocol", "V2Ray").put("name", name).put("method", v2MethodStr).put("useSlowDns", v2SlowDns).put("dnsTypeIdx", spDnsType.selectedItemPosition).put("dns", etDns.text.toString().trim().ifEmpty { "8.8.8.8" }).put("ns", etNs.text.toString().trim()).put("pubkey", etPubkey.text.toString().trim()).put("sessions", v2SessStr).put("v2rayLink", finalJson).put("v2rayBug", "").put("v2rayHost", "")
+                val obj = JSONObject().put("id", id).put("protocol", "V2Ray").put("name", name).put("method", v2MethodStr).put("useSlowDns", v2SlowDns).put("dnsTypeIdx", spDnsType.selectedItemPosition).put("dns", etDns.text.toString().trim().ifEmpty { "8.8.8.8" }).put("ns", etNs.text.toString().trim()).put("pubkey", etPubkey.text.toString().trim()).put("sessions", v2SessStr).put("v2rayLink", finalJson).put("v2rayBug", bugVal).put("v2rayHost", "")
                 val updated = JSONArray(); var replaced = false
                 for (i in 0 until arr.length()) { val cur = arr.getJSONObject(i); if (cur.optString("id") == id) { updated.put(obj); replaced = true } else updated.put(cur) }
                 val finalArr = if (replaced) updated else JSONArray().apply { put(obj); for (i in 0 until updated.length()) put(updated.getJSONObject(i)) }

@@ -1191,7 +1191,8 @@
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:background="@drawable/bg_card" android:orientation="vertical" android:padding="14dp">
 <Button android:id="@+id/btnV2RaySlowDnsToggle" android:layout_width="match_parent" android:layout_height="40dp" android:backgroundTint="#161B24" android:text="Metode SlowDNS: Nonaktif (Ketuk untuk Aktifkan)" android:textAllCaps="false" android:textColor="#9CA3AF" android:textSize="12sp" />
 <LinearLayout android:id="@+id/layoutV2RaySlowDnsOpts" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="vertical" android:visibility="gone">
-<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:text="Jumlah sesi SlowDNS mengikuti Pengaturan -> SlowDNS -> Session" android:textColor="#9CA3AF" android:textSize="11.5sp" />
+<TextView android:id="@+id/tvV2RaySdSessionInfo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="8dp" android:text="Sesi aktif: 1 sesi (mengikuti Pengaturan -> SlowDNS)" android:textColor="#9CA3AF" android:textSize="11.5sp" />
+<Button android:id="@+id/btnOpenSlowDnsFromV2" android:layout_width="match_parent" android:layout_height="38dp" android:backgroundTint="#1E293B" android:text="Atur Session, KCP Window &amp; Kalibrasi ›" android:textAllCaps="false" android:textColor="#60A5FA" android:textSize="12sp" />
 <EditText android:id="@+id/etV2RaySessions" android:visibility="gone" android:layout_width="match_parent" android:layout_height="46dp" android:background="@drawable/bg_input" android:fontFamily="monospace" android:hint="6" android:inputType="number" android:paddingHorizontal="12dp" android:singleLine="true" android:textColor="#F3F4F6" android:textColorHint="#6B7280" android:textSize="13sp" />
 </LinearLayout></LinearLayout>
 
@@ -1553,6 +1554,7 @@
                                     android:id="@+id/etV2RaySni"
                                     android:layout_width="match_parent"
                                     android:layout_height="46dp"
+                                    android:layout_marginBottom="10dp"
                                     android:background="@drawable/bg_input"
                                     android:fontFamily="monospace"
                                     android:hint="sni.domain.com"
@@ -1561,6 +1563,22 @@
                                     android:textColor="#F3F4F6"
                                     android:textColorHint="#6B7280"
                                     android:textSize="13sp" />
+                                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:text="Bug / CDN Address (Opsional)" android:textColor="#9CA3AF" android:textSize="11sp" />
+                                <EditText android:id="@+id/etV2RayBug" android:layout_width="match_parent" android:layout_height="46dp" android:layout_marginBottom="10dp" android:background="@drawable/bg_input" android:fontFamily="monospace" android:hint="IP/domain CDN (misal 104.18.1.196)" android:paddingHorizontal="12dp" android:singleLine="true" android:textColor="#F3F4F6" android:textColorHint="#6B7280" android:textSize="13sp" />
+                                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:orientation="horizontal">
+                                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:orientation="vertical">
+                                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:text="ALPN" android:textColor="#9CA3AF" android:textSize="11sp" />
+                                        <EditText android:id="@+id/etV2RayAlpn" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/bg_input" android:fontFamily="monospace" android:hint="h2,http/1.1" android:paddingHorizontal="10dp" android:singleLine="true" android:textColor="#F3F4F6" android:textColorHint="#6B7280" android:textSize="12.5sp" />
+                                    </LinearLayout>
+                                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:orientation="vertical">
+                                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:text="uTLS Fingerprint" android:textColor="#9CA3AF" android:textSize="11sp" />
+                                        <Spinner android:id="@+id/spV2RayFp" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/bg_input" android:paddingHorizontal="8dp" />
+                                    </LinearLayout>
+                                </LinearLayout>
+                                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                                    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Allow Insecure (sertifikat TLS)" android:textColor="#9CA3AF" android:textSize="11.5sp" />
+                                    <Switch android:id="@+id/swV2RayAllowInsecure" android:layout_width="wrap_content" android:layout_height="wrap_content" android:checked="true" />
+                                </LinearLayout>
                             </LinearLayout>
                         </LinearLayout>
 
@@ -1866,6 +1884,46 @@
                             android:text="›"
                             android:textColor="#9CA3AF"
                             android:textSize="22sp" />
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/menuItemUserGuide" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="?android:attr/selectableItemBackground" android:gravity="center_vertical" android:orientation="horizontal" android:paddingVertical="14dp">
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingEnd="12dp">
+                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Panduan &amp; Cara Pakai" android:textColor="#60A5FA" android:textSize="15.5sp" android:textStyle="bold" />
+                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="Penjelasan fitur SSH, V2Ray + SlowDNS, DNS Type, Auto Ping &amp; Split Tunnel." android:textColor="#9CA3AF" android:textSize="12sp" />
+                        </LinearLayout>
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="›" android:textColor="#60A5FA" android:textSize="22sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+            <ScrollView android:id="@+id/layoutSettingsGuide" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="16dp" android:visibility="gone">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingBottom="48dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:background="@drawable/bg_card" android:orientation="vertical" android:padding="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1. Mode SSH (Direct / Payload / TLS / SlowDNS)" android:textColor="#60A5FA" android:textSize="14sp" android:textStyle="bold" />
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:lineSpacingExtra="3dp" android:text="• Direct: Koneksi langsung ke Host:Port SSH.
+• Payload + Proxy: Suntik HTTP header kustom lewat Remote Proxy.
+• TLS / SNI: Bungkus SSH dengan SSL/TLS memakai SNI.
+• SlowDNS: Bungkus trafik SSH ke query DNS saat port TCP diblokir.
+• BadVPN UDPGW (7300): Teruskan trafik UDP (game/call) via SSH." android:textColor="#D1D5DB" android:textSize="12.5sp" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:background="@drawable/bg_card" android:orientation="vertical" android:padding="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="2. V2Ray (VMess / VLESS / Trojan / SS) + SlowDNS" android:textColor="#34D399" android:textSize="14sp" android:textStyle="bold" />
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:lineSpacingExtra="3dp" android:text="• Ketuk Tempel di kanan atas editor V2Ray untuk impor link vmess://, vless://, trojan://, atau ss://.
+• Aktifkan 'Metode SlowDNS' di bagian atas form, lalu isi DNS Resolver, NS, dan Kunci Publik.
+• Transport didukung: WS, TCP, HTTPUpgrade, XHTTP, dan gRPC (samakan dengan inbound server).
+• Bug / CDN Address: Opsional untuk menimpa IP/domain tujuan tanpa mengubah SNI/Host." android:textColor="#D1D5DB" android:textSize="12.5sp" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:background="@drawable/bg_card" android:orientation="vertical" android:padding="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="3. Optimasi SlowDNS (Record, Session &amp; Kalibrasi)" android:textColor="#FBBF24" android:textSize="14sp" android:textStyle="bold" />
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:lineSpacingExtra="3dp" android:text="• DNS Type: NULL &amp; HTTPS (Type 65) paling cepat; pakai AUTO jika operator memfilter record tertentu.
+• Session (1 - 8): Membuka terowongan paralel round-robin agar kecepatan lebih tinggi.
+• KCP Window (64 - 1024): Ukuran buffer paket; 512–1024 cocok untuk download.
+• Kalibrasi Otomatis: Menguji batas QNAME (hingga 255 B) &amp; EDNS0 (hingga 4096 B) sebelum terhubung." android:textColor="#D1D5DB" android:textSize="12.5sp" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/bg_card" android:orientation="vertical" android:padding="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="4. Auto Ping &amp; Split Tunneling" android:textColor="#A78BFA" android:textSize="14sp" android:textStyle="bold" />
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:lineSpacingExtra="3dp" android:text="• Keep Alive: Jaga sesi tetap aktif agar tidak diputus operator saat idle.
+• Reset &amp; Agresif: Segarkan sesi otomatis jika ping gagal melewati ambang batas.
+• Metode Ping: STUN (RFC 5389), DNS query, TCP handshake, dan HTTP 204.
+• VPN per Aplikasi: Pilih 'Kecualikan' agar aplikasi perbankan/ojol memakai jaringan asli." android:textColor="#D1D5DB" android:textSize="12.5sp" />
                     </LinearLayout>
                 </LinearLayout>
             </ScrollView>

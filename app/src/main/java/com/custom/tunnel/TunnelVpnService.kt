@@ -495,20 +495,19 @@ class TunnelVpnService : VpnService() {
                     }
                     lastRxBytes = curRxBytes
 
-                    val (targetHost, targetPort) = parsePingTarget(rawTarget)
+                    val pingMethod = (prefs.getString("ping_method", "STUN") ?: "STUN").uppercase()
+                    val (targetHost, targetPort) = parsePingTarget(rawTarget, pingMethod)
                     val effectiveTimeoutMs = if (config.ns.isNotEmpty()) maxOf(timeoutSec, 15) * 1000 else timeoutSec * 1000
 
                     try {
                         val start = System.currentTimeMillis()
-                        Socket(socksProxy).use { socket ->
-                            socket.connect(InetSocketAddress.createUnresolved(targetHost, targetPort), effectiveTimeoutMs)
-                        }
+                        executeProbe(socksProxy, pingMethod, rawTarget, targetHost, targetPort, effectiveTimeoutMs)
                         val ping = System.currentTimeMillis() - start
                         lastRxBytes = android.net.TrafficStats.getTotalRxBytes()
                         if (failCount > 0) {
-                            TunnelLogger.log("Auto Ping pulih ($ping ms)", "#4ADE80")
+                            TunnelLogger.log("Auto Ping [$pingMethod] pulih ($ping ms)", "#4ADE80")
                         } else {
-                            TunnelLogger.log("Auto Ping ($targetHost:$targetPort): $ping ms", "#81C784")
+                            TunnelLogger.log("Auto Ping [$pingMethod] ($targetHost:$targetPort): $ping ms", "#81C784")
                         }
                         failCount = 0
                     } catch (_: Exception) {
@@ -520,7 +519,7 @@ class TunnelVpnService : VpnService() {
                         }
                         failCount++
                         if (pingMode == "keepalive") {
-                            TunnelLogger.log("Auto Ping lambat ($targetHost:$targetPort) ($failCount)", "#FFB74D")
+                            TunnelLogger.log("Auto Ping [$pingMethod] lambat ($targetHost:$targetPort) ($failCount)", "#FFB74D")
                         } else {
                             val resetLimit = if (config.ns.isNotEmpty()) maxOf(failThreshold, 3) else failThreshold
                             TunnelLogger.log("Auto Ping gagal ($failCount/$resetLimit)", "#FFB74D")
@@ -550,18 +549,44 @@ class TunnelVpnService : VpnService() {
         wasConnected
     }
 
-    private fun parsePingTarget(raw: String): Pair<String, Int> {
-        val cleaned = raw.trim()
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .substringBefore("/")
+    private fun parsePingTarget(raw: String, method: String = "TCP"): Pair<String, Int> {
+        val cleaned = raw.trim().removePrefix("https://").removePrefix("http://").substringBefore("/")
+        val defPort = when (method.uppercase()) { "STUN" -> 3478; "DNS" -> 53; else -> if (raw.trim().startsWith("https://")) 443 else 80 }
         return if (cleaned.contains(":")) {
-            val host = cleaned.substringBefore(":").ifEmpty { "1.1.1.1" }
-            val port = cleaned.substringAfter(":").toIntOrNull() ?: 80
-            Pair(host, port)
+            Pair(cleaned.substringBefore(":").ifEmpty { "1.1.1.1" }, cleaned.substringAfter(":").toIntOrNull() ?: defPort)
         } else {
-            val defaultPort = if (raw.trim().startsWith("https://")) 443 else 80
-            Pair(cleaned.ifEmpty { "1.1.1.1" }, defaultPort)
+            Pair(cleaned.ifEmpty { "1.1.1.1" }, defPort)
+        }
+    }
+
+    private fun executeProbe(socksProxy: Proxy, method: String, rawTarget: String, host: String, port: Int, timeoutMs: Int) {
+        Socket(socksProxy).use { socket ->
+            socket.soTimeout = timeoutMs
+            socket.connect(InetSocketAddress.createUnresolved(host, port), timeoutMs)
+            when (method.uppercase()) {
+                "HTTP" -> {
+                    val path = if (rawTarget.contains("://")) {
+                        val a = rawTarget.substringAfter("://"); if (a.contains("/")) "/" + a.substringAfter("/") else "/generate_204"
+                    } else if (rawTarget.contains("/")) "/" + rawTarget.substringAfter("/") else "/generate_204"
+                    socket.outputStream.write("GET $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray())
+                    socket.outputStream.flush()
+                    val st = BufferedReader(InputStreamReader(socket.inputStream)).readLine() ?: ""
+                    if (!st.startsWith("HTTP/1.")) throw java.io.IOException("Bad HTTP")
+                }
+                "DNS" -> {
+                    val q = byteArrayOf(0, 28, 0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 6, 103, 111, 111, 103, 108, 101, 3, 99, 111, 109, 0, 0, 1, 0, 1)
+                    socket.outputStream.write(q); socket.outputStream.flush()
+                    val resp = ByteArray(14); var r = 0
+                    while (r < 4) { val n = socket.inputStream.read(resp, r, resp.size - r); if (n <= 0) throw java.io.IOException("No DNS"); r += n }
+                }
+                "STUN" -> {
+                    val req = byteArrayOf(0, 1, 0, 0, 0x21, 0x12, 0xA4.toByte(), 0x42, 0x53, 0x54, 0x55, 0x4E, 0x50, 0x49, 0x4E, 0x47, 0x30, 0x31, 0x30, 0x32)
+                    socket.outputStream.write(req); socket.outputStream.flush()
+                    val hdr = ByteArray(20); var r = 0
+                    while (r < 20) { val n = socket.inputStream.read(hdr, r, 20 - r); if (n <= 0) throw java.io.IOException("No STUN"); r += n }
+                    if (hdr[0] != 1.toByte() || hdr[1] != 1.toByte()) throw java.io.IOException("Bad STUN")
+                }
+            }
         }
     }
 
