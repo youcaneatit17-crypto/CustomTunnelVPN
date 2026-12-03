@@ -228,59 +228,40 @@ class TunnelVpnService : VpnService() {
             var effEdns0 = if (sdEdns0Raw > 0) sdEdns0Raw.coerceIn(512, 1232) else 0
             if (sdAutoCal && config.ns.isNotEmpty()) {
                 TunnelLogger.log("[ss] SlowDNS: Mengkalibrasi QNAME dan EDNS0", "#90CAF9")
-                withTimeoutOrNull(5500L) {
+                withTimeoutOrNull(4500L) {
                     try {
                         val h = config.dns.substringBefore(":").removePrefix("udp://").ifEmpty { "1.1.1.1" }
                         val p = config.dns.substringAfter(":", "53").toIntOrNull() ?: 53
                         val ip = java.net.InetAddress.getByName(h)
                         var maxReply = 0
-                        var bestQname = 0
-                        val nsLabels = config.ns.trim('.').split('.').filter { it.isNotEmpty() }
-                        val nsWireLen = nsLabels.sumOf { it.length + 1 } + 1
                         java.net.DatagramSocket().use { sock ->
-                            sock.soTimeout = 900
-                            for (sz in intArrayOf(1232, 1024, 768, 512)) {
-                                val targetQname = if (sz >= 1024) 240 else 224
-                                val padNeed = (targetQname - nsWireLen).coerceAtLeast(8)
-                                val baos = java.io.ByteArrayOutputStream()
+                            sock.soTimeout = 1000
+                            for (sz in intArrayOf(4096, 1232, 512)) {
                                 val txId = java.util.Random().nextInt(0xFFFF)
-                                baos.write((txId ushr 8) and 0xFF)
-                                baos.write(txId and 0xFF)
-                                baos.write(byteArrayOf(0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01))
-                                var rem = padNeed
-                                var wireQ = nsWireLen
-                                while (rem > 1) {
-                                    val lblLen = (rem - 1).coerceAtMost(62)
-                                    baos.write(lblLen)
-                                    repeat(lblLen) { baos.write('a'.code) }
-                                    rem -= (lblLen + 1)
-                                    wireQ += (lblLen + 1)
-                                }
-                                for (lbl in nsLabels) {
-                                    baos.write(lbl.length)
-                                    baos.write(lbl.toByteArray(Charsets.US_ASCII))
-                                }
-                                baos.write(0x00)
-                                baos.write(byteArrayOf(0x00, 0x10, 0x00, 0x01))
-                                baos.write(byteArrayOf(0x00, 0x00, 0x29, ((sz ushr 8) and 0xFF).toByte(), (sz and 0xFF).toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
-                                val pktData = baos.toByteArray()
+                                // Query DNSKEY untuk root '.' (Type 48) dengan EDNS0 OPT sz -> dibalas >1100 B oleh resolver
+                                val pktData = byteArrayOf(
+                                    ((txId ushr 8) and 0xFF).toByte(), (txId and 0xFF).toByte(),
+                                    0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+                                    0x00, 0x00, 0x30, 0x00, 0x01,
+                                    0x00, 0x00, 0x29, ((sz ushr 8) and 0xFF).toByte(), (sz and 0xFF).toByte(),
+                                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+                                )
                                 sock.send(java.net.DatagramPacket(pktData, pktData.size, ip, p))
                                 try {
-                                    val rxBuf = ByteArray(1500)
+                                    val rxBuf = ByteArray(2048)
                                     val rxPkt = java.net.DatagramPacket(rxBuf, rxBuf.size)
                                     sock.receive(rxPkt)
                                     if (rxPkt.length > maxReply) maxReply = rxPkt.length
-                                    if (wireQ > bestQname) bestQname = wireQ
                                     if (maxReply >= 900) break
                                 } catch (_: Exception) {}
                             }
                         }
                         val calEdns0 = when {
-                            maxReply >= 1024 -> 1232
-                            maxReply >= 768 -> 768
-                            else -> 512
+                            maxReply >= 900 -> 4096
+                            maxReply in 1..600 -> 512
+                            else -> 4096
                         }
-                        val calQname = if (bestQname in 120..255) bestQname else 224
+                        val calQname = if (calEdns0 >= 1232) 255 else 224
                         if (effEdns0 == 0) effEdns0 = calEdns0
                         if (effQname == 0) effQname = calQname
                         TunnelLogger.log("[ss] SlowDNS: Kalibrasi terverifikasi, QNAME ${effQname} B, EDNS0 ${effEdns0} B", "#81C784")
@@ -291,7 +272,7 @@ class TunnelVpnService : VpnService() {
                 }
             }
             val syncedTunMtu = if (config.ns.isNotEmpty()) {
-                if (effEdns0 in 1..600) 576 else 680
+                if (effEdns0 in 1..600) 576 else 1280
             } else {
                 vpnMtu
             }
