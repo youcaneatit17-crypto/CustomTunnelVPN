@@ -1341,10 +1341,33 @@ func main() {
 			log.Fatalf("[V2Ray] Gagal menjalankan Xray-core: %v", err)
 		}
 		xrayCmd = cmd
-		log.Printf("[V2Ray] Xray-core dimulai, menunggu SOCKS5 %s...", *socksAddr)
+		targetSocks := *socksAddr
+		if cfgBytes, rErr := os.ReadFile(*xrayCfg); rErr == nil {
+			var parsedCfg struct {
+				Inbounds []struct {
+					Protocol string `json:"protocol"`
+					Listen   string `json:"listen"`
+					Port     int    `json:"port"`
+				} `json:"inbounds"`
+			}
+			if json.Unmarshal(cfgBytes, &parsedCfg) == nil {
+				for _, ib := range parsedCfg.Inbounds {
+					if ib.Protocol == "socks" && ib.Port > 0 {
+						h := ib.Listen
+						if h == "" || h == "0.0.0.0" {
+							h = "127.0.0.1"
+						}
+						targetSocks = net.JoinHostPort(h, strconv.Itoa(ib.Port))
+						*socksAddr = targetSocks
+						break
+					}
+				}
+			}
+		}
+		log.Printf("[V2Ray] Xray-core dimulai, menunggu SOCKS5 %s...", targetSocks)
 		ready := false
-		for i := 0; i < 60; i++ {
-			c, err := net.DialTimeout("tcp", *socksAddr, 100*time.Millisecond)
+		for i := 0; i < 80; i++ {
+			c, err := net.DialTimeout("tcp", targetSocks, 100*time.Millisecond)
 			if err == nil {
 				_ = c.Close()
 				ready = true

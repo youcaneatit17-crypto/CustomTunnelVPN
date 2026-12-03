@@ -234,12 +234,17 @@ object V2RayConfigBuilder {
                     put("address", "127.0.0.1")
                     put("port", slowDnsBridgePort)
                 }
-                firstOutbound.put("streamSettings", JSONObject()
-                    .put("network", "tcp")
-                    .put("security", "none")
-                    .put("sockopt", sockopt))
+                val curStream = firstOutbound.optJSONObject("streamSettings") ?: JSONObject().put("network", "tcp")
+                val netName = curStream.optString("network", "tcp").uppercase()
+                curStream.put("security", "none")
+                curStream.remove("tlsSettings")
+                curStream.remove("realitySettings")
+                if (!curStream.has("sockopt")) {
+                    curStream.put("sockopt", sockopt)
+                }
+                firstOutbound.put("streamSettings", curStream)
                 fullConfig.remove("dns")
-                summary = "${firstOutbound.optString("protocol", "VLESS").uppercase()} • SlowDNS"
+                summary = "${firstOutbound.optString("protocol", "VLESS").uppercase()} • $netName + SlowDNS"
             } else {
                 val curStream = firstOutbound.optJSONObject("streamSettings") ?: JSONObject().put("network", "tcp")
                 if (!curStream.has("sockopt")) {
