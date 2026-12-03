@@ -24,7 +24,7 @@ jobs:
           go-version: '1.22'
           cache: false
 
-      - name: Compile Native Binaries (libsshcore.so & libtun2socks.so)
+      - name: Compile Native Binaries (libsshcore.so, libtun2socks.so, libdnstt.so, libxray.so)
         run: |
           set -e
           mkdir -p app/src/main/jniLibs/arm64-v8a
@@ -44,6 +44,13 @@ jobs:
           unzip -o /tmp/xray.zip xray -d /tmp/xray_extract
           mv /tmp/xray_extract/xray $GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libxray.so
           chmod +x $GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libxray.so
+
+          # 4. Build patched dnstt-client (NULL, TXT, SVCB, HTTPS, DNSKEY, AUTO)
+          git clone https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt
+          python3 $GITHUB_WORKSPACE/patch_dnstt.py /tmp/dnstt
+          cd /tmp/dnstt/dnstt-client
+          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so
+          chmod +x $GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so
 
       - name: Generate Gradle Wrapper & Build Debug APK
         run: |
