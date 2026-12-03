@@ -145,14 +145,27 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 		}
 		dnsttCmd = exec.Command(m.dnsttBin, resolverFlag, resolverVal, "-type", m.dnsType, "-pubkey", m.pubkey, m.ns, freeAddr)
 		dnsttCmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-		dnsttCmd.Stdout = io.Discard
-		dnsttCmd.Stderr = io.Discard
+		dnsttCmd.Stdout = os.Stderr
+		dnsttCmd.Stderr = os.Stderr
 		if err := dnsttCmd.Start(); err != nil {
 			return nil, fmt.Errorf("gagal memulai SlowDNS: %v", err)
 		}
-		time.Sleep(1400 * time.Millisecond)
+		ready := false
+		for attempt := 0; attempt < 50; attempt++ {
+			c, dialErr := net.DialTimeout("tcp", freeAddr, 100*time.Millisecond)
+			if dialErr == nil {
+				_ = c.Close()
+				ready = true
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if !ready {
+			_ = dnsttCmd.Process.Kill()
+			return nil, fmt.Errorf("port lokal SlowDNS (%s) tidak siap", freeAddr)
+		}
 		if id == 1 {
-			log.Printf("[ss] SlowDNS: %s aktif", m.dnsType)
+			log.Printf("[ss] SlowDNS: %s aktif -> handshake SSH...", m.dnsType)
 		}
 	} else if id == 1 {
 		hasPayload := strings.TrimSpace(*customPayload) != ""
@@ -182,6 +195,27 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 
 	var fingerprintStr string
 	config := &ssh.ClientConfig{
+		Config: ssh.Config{
+			KeyExchanges: []string{
+				"curve25519-sha256",
+				"curve25519-sha256@libssh.org",
+				"ecdh-sha2-nistp256",
+				"diffie-hellman-group14-sha256",
+				"diffie-hellman-group14-sha1",
+			},
+			Ciphers: []string{
+				"chacha20-poly1305@openssh.com",
+				"aes128-gcm@openssh.com",
+				"aes128-ctr",
+				"aes256-ctr",
+			},
+		},
+		HostKeyAlgorithms: []string{
+			"ssh-ed25519",
+			"ecdsa-sha2-nistp256",
+			"rsa-sha2-256",
+			"ssh-rsa",
+		},
 		User: m.user,
 		Auth: []ssh.AuthMethod{
 			ssh.Password(m.pass),
@@ -195,7 +229,7 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 			fingerprintStr = strings.Join(parts, ":")
 			return nil
 		},
-		Timeout: 35 * time.Second,
+		Timeout: 25 * time.Second,
 	}
 
 	var sshClient *ssh.Client

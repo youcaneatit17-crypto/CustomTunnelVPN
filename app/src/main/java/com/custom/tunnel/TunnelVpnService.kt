@@ -216,7 +216,7 @@ class TunnelVpnService : VpnService() {
         try {
             val appPrefs = getSharedPreferences("app_settings", MODE_PRIVATE)
             val keepaliveSec = appPrefs.getInt("ssh_keepalive", 15).coerceIn(2, 30)
-            val handshakeTimeoutMs = (appPrefs.getInt("connect_timeout", 30).coerceIn(10, 90)) * 1000L
+            val handshakeTimeoutMs = (appPrefs.getInt("connect_timeout", 45).coerceIn(10, 90)) * 1000L
             val vpnMtu = appPrefs.getInt("vpn_mtu", 1400).coerceIn(1200, 1500)
             val dns1 = appPrefs.getString("vpn_dns1", "8.8.8.8")?.trim().orEmpty().ifEmpty { "8.8.8.8" }
             val dns2 = appPrefs.getString("vpn_dns2", "1.1.1.1")?.trim().orEmpty().ifEmpty { "1.1.1.1" }
