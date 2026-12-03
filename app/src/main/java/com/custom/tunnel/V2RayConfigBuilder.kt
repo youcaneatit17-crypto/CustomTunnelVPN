@@ -211,19 +211,42 @@ object V2RayConfigBuilder {
                 }
             }
         }
-        if (firstOutbound != null && slowDnsBridgePort > 0) {
-            val settings = firstOutbound.optJSONObject("settings")
-            settings?.optJSONArray("vnext")?.optJSONObject(0)?.apply {
-                put("address", "127.0.0.1")
-                put("port", slowDnsBridgePort)
+        if (!fullConfig.has("policy")) {
+            val level0 = JSONObject()
+                .put("handshake", 15)
+                .put("connIdle", 180)
+                .put("uplinkOnly", 2)
+                .put("downlinkOnly", 5)
+                .put("bufferSize", 512)
+            fullConfig.put("policy", JSONObject().put("levels", JSONObject().put("0", level0)))
+        }
+        if (firstOutbound != null) {
+            val sockopt = JSONObject()
+                .put("tcpNoDelay", true)
+                .put("tcpKeepAliveInterval", 15)
+            if (slowDnsBridgePort > 0) {
+                val settings = firstOutbound.optJSONObject("settings")
+                settings?.optJSONArray("vnext")?.optJSONObject(0)?.apply {
+                    put("address", "127.0.0.1")
+                    put("port", slowDnsBridgePort)
+                }
+                settings?.optJSONArray("servers")?.optJSONObject(0)?.apply {
+                    put("address", "127.0.0.1")
+                    put("port", slowDnsBridgePort)
+                }
+                firstOutbound.put("streamSettings", JSONObject()
+                    .put("network", "tcp")
+                    .put("security", "none")
+                    .put("sockopt", sockopt))
+                fullConfig.remove("dns")
+                summary = "${firstOutbound.optString("protocol", "VLESS").uppercase()} • SlowDNS"
+            } else {
+                val curStream = firstOutbound.optJSONObject("streamSettings") ?: JSONObject().put("network", "tcp")
+                if (!curStream.has("sockopt")) {
+                    curStream.put("sockopt", sockopt)
+                }
+                firstOutbound.put("streamSettings", curStream)
             }
-            settings?.optJSONArray("servers")?.optJSONObject(0)?.apply {
-                put("address", "127.0.0.1")
-                put("port", slowDnsBridgePort)
-            }
-            firstOutbound.put("streamSettings", JSONObject().put("network", "tcp").put("security", "none"))
-            fullConfig.remove("dns")
-            summary = "${firstOutbound.optString("protocol", "VLESS").uppercase()} • SlowDNS"
         }
         return ParsedV2Ray(remarks, summary, fullConfig.toString(2))
     }

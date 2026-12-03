@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"context"
 	"crypto/md5"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"crypto/tls"
-	"encoding/base64"
 	"net"
 	"os"
 	"os/exec"
@@ -48,16 +48,16 @@ func (s *tunnelSession) close() {
 }
 
 type tunnelManager struct {
-	dnsttBin string
-	dns      string
-	dnsType  string
-	ns       string
-	pubkey   string
-	sshAddr  string
-	user     string
-	pass     string
-	sessions int
-	kcpWindow int
+	dnsttBin   string
+	dns        string
+	dnsType    string
+	ns         string
+	pubkey     string
+	sshAddr    string
+	user       string
+	pass       string
+	sessions   int
+	kcpWindow  int
 	qnameLimit int
 	edns0Limit int
 	multiLogin bool
@@ -163,7 +163,20 @@ func (m *tunnelManager) dialSingleSession(id int) (*tunnelSession, error) {
 			log.Printf("[ss] Menggunakan proxy: Tidak ada")
 			log.Printf("[ss] Payload SSH: Tidak dikirim")
 		}
-		dnsttCmd = func() *exec.Cmd { a := []string{resolverFlag, resolverVal, "-type", m.dnsType, "-pubkey", m.pubkey}; if m.kcpWindow > 0 { a = append(a, "-window", strconv.Itoa(m.kcpWindow)) }; if m.qnameLimit > 0 { a = append(a, "-qname", strconv.Itoa(m.qnameLimit)) }; if m.edns0Limit > 0 { a = append(a, "-edns0", strconv.Itoa(m.edns0Limit)) }; a = append(a, m.ns, freeAddr); return exec.Command(m.dnsttBin, a...) }()
+		dnsttCmd = func() *exec.Cmd {
+			a := []string{resolverFlag, resolverVal, "-type", m.dnsType, "-pubkey", m.pubkey}
+			if m.kcpWindow > 0 {
+				a = append(a, "-window", strconv.Itoa(m.kcpWindow))
+			}
+			if m.qnameLimit > 0 {
+				a = append(a, "-qname", strconv.Itoa(m.qnameLimit))
+			}
+			if m.edns0Limit > 0 {
+				a = append(a, "-edns0", strconv.Itoa(m.edns0Limit))
+			}
+			a = append(a, m.ns, freeAddr)
+			return exec.Command(m.dnsttBin, a...)
+		}()
 		dnsttCmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 		dnsttCmd.Stdout = os.Stderr
 		dnsttCmd.Stderr = os.Stderr
@@ -301,8 +314,8 @@ func (m *tunnelManager) dialAllSessions() ([]*tunnelSession, error) {
 	if count < 1 {
 		count = 1
 	}
-	if count > 4 {
-		count = 4
+	if count > 8 {
+		count = 8
 	}
 
 	var active []*tunnelSession
@@ -337,6 +350,7 @@ func (m *tunnelManager) refresh(reason string) {
 	oldList := m.list
 	m.list = newList
 	m.mu.Unlock()
+	lastServerRxNs.Store(time.Now().UnixNano())
 
 	if strings.TrimSpace(m.ns) != "" {
 		log.Printf("[Refresh] %d jalur SlowDNS + SSH baru aktif!", len(newList))
@@ -740,172 +754,172 @@ func handleSocksConn(clientConn net.Conn, mgr *tunnelManager, cache *dnsCache, d
 			return
 		}
 
-				go func() {
-					var gwMu sync.Mutex
-					var gwConn net.Conn
-					var clientUDPAddr *net.UDPAddr
-					var connsMu sync.RWMutex
-					conns := make(map[uint16]string)
-					connIDs := make(map[string]uint16)
-					var nextID uint16 = 1
+		go func() {
+			var gwMu sync.Mutex
+			var gwConn net.Conn
+			var clientUDPAddr *net.UDPAddr
+			var connsMu sync.RWMutex
+			conns := make(map[uint16]string)
+			connIDs := make(map[string]uint16)
+			var nextID uint16 = 1
 
+			defer func() {
+				gwMu.Lock()
+				if gwConn != nil {
+					_ = gwConn.Close()
+				}
+				gwMu.Unlock()
+			}()
+
+			ensureUDPGW := func() (net.Conn, error) {
+				gwMu.Lock()
+				defer gwMu.Unlock()
+				if gwConn != nil {
+					return gwConn, nil
+				}
+				c, err := dialSSHWithTimeout(mgr.getClient(), "tcp", "127.0.0.1:7300", 8*time.Second)
+				if err != nil {
+					return nil, err
+				}
+				gwConn = c
+				go func(conn net.Conn) {
 					defer func() {
+						_ = conn.Close()
 						gwMu.Lock()
-						if gwConn != nil {
-							_ = gwConn.Close()
+						if gwConn == conn {
+							gwConn = nil
 						}
 						gwMu.Unlock()
 					}()
-
-					ensureUDPGW := func() (net.Conn, error) {
-						gwMu.Lock()
-						defer gwMu.Unlock()
-						if gwConn != nil {
-							return gwConn, nil
-						}
-						c, err := dialSSHWithTimeout(mgr.getClient(), "tcp", "127.0.0.1:7300", 8*time.Second)
-						if err != nil {
-							return nil, err
-						}
-						gwConn = c
-						go func(conn net.Conn) {
-							defer func() {
-								_ = conn.Close()
-								gwMu.Lock()
-								if gwConn == conn {
-									gwConn = nil
-								}
-								gwMu.Unlock()
-							}()
-							hdrBuf := make([]byte, 3)
-							for {
-								_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-								if _, err := io.ReadFull(conn, hdrBuf); err != nil {
-									return
-								}
-								pktLen := int(binary.BigEndian.Uint16(hdrBuf[:2]))
-								flags := hdrBuf[2]
-								if pktLen <= 0 || pktLen > 8192 {
-									return
-								}
-								body := make([]byte, pktLen)
-								if _, err := io.ReadFull(conn, body); err != nil {
-									return
-								}
-								if (flags&0x01) != 0 {
-									continue // keepalive
-								}
-								addrLen := 6
-								if (flags&0x04) != 0 {
-									addrLen = 18
-								}
-								if len(body) < 2+addrLen {
-									continue
-								}
-								payload := body[2+addrLen:]
-								var socksResp []byte
-								if addrLen == 6 {
-									socksResp = make([]byte, 10+len(payload))
-									socksResp[3] = 0x01
-									copy(socksResp[4:10], body[2:8])
-									copy(socksResp[10:], payload)
-								} else {
-									socksResp = make([]byte, 22+len(payload))
-									socksResp[3] = 0x04
-									copy(socksResp[4:22], body[2:20])
-									copy(socksResp[22:], payload)
-								}
-								connsMu.RLock()
-								dst := clientUDPAddr
-								connsMu.RUnlock()
-								if dst != nil {
-									mgr.noteTraffic()
-									_, _ = udpConn.WriteToUDP(socksResp, dst)
-								}
-							}
-						}(c)
-						return c, nil
-					}
-
-					buf := make([]byte, 4096)
+					hdrBuf := make([]byte, 3)
 					for {
-						n, srcAddr, err := udpConn.ReadFromUDP(buf)
+						_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+						if _, err := io.ReadFull(conn, hdrBuf); err != nil {
+							return
+						}
+						pktLen := int(binary.BigEndian.Uint16(hdrBuf[:2]))
+						flags := hdrBuf[2]
+						if pktLen <= 0 || pktLen > 8192 {
+							return
+						}
+						body := make([]byte, pktLen)
+						if _, err := io.ReadFull(conn, body); err != nil {
+							return
+						}
+						if (flags & 0x01) != 0 {
+							continue // keepalive
+						}
+						addrLen := 6
+						if (flags & 0x04) != 0 {
+							addrLen = 18
+						}
+						if len(body) < 2+addrLen {
+							continue
+						}
+						payload := body[2+addrLen:]
+						var socksResp []byte
+						if addrLen == 6 {
+							socksResp = make([]byte, 10+len(payload))
+							socksResp[3] = 0x01
+							copy(socksResp[4:10], body[2:8])
+							copy(socksResp[10:], payload)
+						} else {
+							socksResp = make([]byte, 22+len(payload))
+							socksResp[3] = 0x04
+							copy(socksResp[4:22], body[2:20])
+							copy(socksResp[22:], payload)
+						}
+						connsMu.RLock()
+						dst := clientUDPAddr
+						connsMu.RUnlock()
+						if dst != nil {
+							mgr.noteTraffic()
+							_, _ = udpConn.WriteToUDP(socksResp, dst)
+						}
+					}
+				}(c)
+				return c, nil
+			}
+
+			buf := make([]byte, 4096)
+			for {
+				n, srcAddr, err := udpConn.ReadFromUDP(buf)
+				if err != nil {
+					return
+				}
+				connsMu.Lock()
+				clientUDPAddr = srcAddr
+				connsMu.Unlock()
+
+				pktCopy := make([]byte, n)
+				copy(pktCopy, buf[:n])
+
+				dstHost, dstPort, socksHdr, udpPayload, ok := parseSocksUDPPacket(pktCopy)
+				if !ok {
+					continue
+				}
+
+				if dstPort == 53 {
+					go func(addr *net.UDPAddr, h string, sh []byte, q []byte) {
+						dnsResp, err := resolveDNS(mgr, cache, h, q)
 						if err != nil {
 							return
 						}
-						connsMu.Lock()
-						clientUDPAddr = srcAddr
-						connsMu.Unlock()
+						out := make([]byte, len(sh)+len(dnsResp))
+						copy(out, sh)
+						copy(out[len(sh):], dnsResp)
+						_, _ = udpConn.WriteToUDP(out, addr)
+					}(srcAddr, dstHost, socksHdr, udpPayload)
+					continue
+				}
 
-						pktCopy := make([]byte, n)
-						copy(pktCopy, buf[:n])
-
-						dstHost, dstPort, socksHdr, udpPayload, ok := parseSocksUDPPacket(pktCopy)
-						if !ok {
-							continue
-						}
-
-						if dstPort == 53 {
-							go func(addr *net.UDPAddr, h string, sh []byte, q []byte) {
-								dnsResp, err := resolveDNS(mgr, cache, h, q)
-								if err != nil {
-									return
-								}
-								out := make([]byte, len(sh)+len(dnsResp))
-								copy(out, sh)
-								copy(out[len(sh):], dnsResp)
-								_, _ = udpConn.WriteToUDP(out, addr)
-							}(srcAddr, dstHost, socksHdr, udpPayload)
-							continue
-						}
-
-						// Teruskan UDP non-DNS (WebRTC/Video Call/Game) ke BadVPN UDPGW (127.0.0.1:7300)
-						go func(h string, p int, payload []byte) {
-							ip := net.ParseIP(h)
-							if ip == nil {
-								return
-							}
-							ip4 := ip.To4()
-							if ip4 == nil {
-								return
-							}
-							conn, err := ensureUDPGW()
-							if err != nil {
-								return
-							}
-							key := fmt.Sprintf("%s:%d", ip4.String(), p)
-							connsMu.Lock()
-							cid, exists := connIDs[key]
-							if !exists {
-								cid = nextID
-								nextID++
-								connIDs[key] = cid
-								conns[cid] = key
-							}
-							connsMu.Unlock()
-
-							// Format frame UDPGW: [2B len][1B flags=0x00][2B connID][4B IPv4][2B port][payload]
-							bodyLen := 2 + 4 + 2 + len(payload)
-							frame := make([]byte, 3+bodyLen)
-							binary.BigEndian.PutUint16(frame[0:2], uint16(bodyLen))
-							frame[2] = 0x00
-							binary.BigEndian.PutUint16(frame[3:5], cid)
-							copy(frame[5:9], ip4)
-							binary.BigEndian.PutUint16(frame[9:11], uint16(p))
-							copy(frame[11:], payload)
-
-							gwMu.Lock()
-							_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-							_, wErr := conn.Write(frame)
-							gwMu.Unlock()
-							if wErr != nil {
-								_ = conn.Close()
-							} else {
-								mgr.noteTraffic()
-							}
-						}(dstHost, dstPort, udpPayload)
+				// Teruskan UDP non-DNS (WebRTC/Video Call/Game) ke BadVPN UDPGW (127.0.0.1:7300)
+				go func(h string, p int, payload []byte) {
+					ip := net.ParseIP(h)
+					if ip == nil {
+						return
 					}
-				}()
+					ip4 := ip.To4()
+					if ip4 == nil {
+						return
+					}
+					conn, err := ensureUDPGW()
+					if err != nil {
+						return
+					}
+					key := fmt.Sprintf("%s:%d", ip4.String(), p)
+					connsMu.Lock()
+					cid, exists := connIDs[key]
+					if !exists {
+						cid = nextID
+						nextID++
+						connIDs[key] = cid
+						conns[cid] = key
+					}
+					connsMu.Unlock()
+
+					// Format frame UDPGW: [2B len][1B flags=0x00][2B connID][4B IPv4][2B port][payload]
+					bodyLen := 2 + 4 + 2 + len(payload)
+					frame := make([]byte, 3+bodyLen)
+					binary.BigEndian.PutUint16(frame[0:2], uint16(bodyLen))
+					frame[2] = 0x00
+					binary.BigEndian.PutUint16(frame[3:5], cid)
+					copy(frame[5:9], ip4)
+					binary.BigEndian.PutUint16(frame[9:11], uint16(p))
+					copy(frame[11:], payload)
+
+					gwMu.Lock()
+					_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+					_, wErr := conn.Write(frame)
+					gwMu.Unlock()
+					if wErr != nil {
+						_ = conn.Close()
+					} else {
+						mgr.noteTraffic()
+					}
+				}(dstHost, dstPort, udpPayload)
+			}
+		}()
 
 		_, _ = io.Copy(io.Discard, clientConn)
 
@@ -920,7 +934,6 @@ var keepaliveSec = flag.Int("keepalive", 3, "ssh keepalive interval seconds")
 var customPayload = flag.String("payload", "", "custom HTTP payload")
 var remoteProxy = flag.String("proxy", "", "remote proxy host:port or user:pass@host:port")
 var sniHost = flag.String("sni", "", "TLS SNI hostname")
-
 
 func renderPayloadString(raw, sshAddr string) string {
 	host, port, err := net.SplitHostPort(sshAddr)
@@ -940,7 +953,6 @@ func renderPayloadString(raw, sshAddr string) string {
 	p = strings.ReplaceAll(p, "[ua]", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
 	return p
 }
-
 
 var lastServerRxNs atomic.Int64
 
@@ -984,7 +996,9 @@ func dialWithPayloadProxy(sshAddr, proxyStr, payloadStr, sni string, timeout tim
 		return nil, fmt.Errorf("gagal koneksi ke %s: %w", dialTarget, err)
 	}
 	if tc, ok := rawConn.(*net.TCPConn); ok {
-		_ = tc.SetNoDelay(true); _ = tc.SetReadBuffer(2097152); _ = tc.SetWriteBuffer(2097152)
+		_ = tc.SetNoDelay(true)
+		_ = tc.SetReadBuffer(2097152)
+		_ = tc.SetWriteBuffer(2097152)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(45 * time.Second)
 	}
@@ -1045,7 +1059,8 @@ func dialWithPayloadProxy(sshAddr, proxyStr, payloadStr, sni string, timeout tim
 			}
 		}
 		_ = conn.SetDeadline(time.Time{})
-		lastServerRxNs.Store(time.Now().UnixNano()); return &rxTrackConn{Conn: &bufferedNetConn{Conn: conn, r: br}}, nil
+		lastServerRxNs.Store(time.Now().UnixNano())
+		return &rxTrackConn{Conn: &bufferedNetConn{Conn: conn, r: br}}, nil
 	} else if strings.TrimSpace(proxyStr) != "" {
 		connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", sshAddr, sshAddr)
 		if proxyAuth != "" {
@@ -1073,10 +1088,12 @@ func dialWithPayloadProxy(sshAddr, proxyStr, payloadStr, sni string, timeout tim
 			}
 		}
 		_ = conn.SetDeadline(time.Time{})
-		lastServerRxNs.Store(time.Now().UnixNano()); return &rxTrackConn{Conn: &bufferedNetConn{Conn: conn, r: br}}, nil
+		lastServerRxNs.Store(time.Now().UnixNano())
+		return &rxTrackConn{Conn: &bufferedNetConn{Conn: conn, r: br}}, nil
 	}
 
-	lastServerRxNs.Store(time.Now().UnixNano()); return &rxTrackConn{Conn: conn}, nil
+	lastServerRxNs.Store(time.Now().UnixNano())
+	return &rxTrackConn{Conn: conn}, nil
 }
 
 func main() {
@@ -1099,7 +1116,8 @@ func main() {
 	kcpWindow := flag.Int("window", 512, "KCP window")
 	qnameLimit := flag.Int("qname", 0, "QNAME limit")
 	edns0Limit := flag.Int("edns0", 0, "EDNS0 limit")
-	multiLogin := flag.Bool("multilogin", false, "Multi login"); _ = multiLogin
+	multiLogin := flag.Bool("multilogin", false, "Multi login")
+	_ = multiLogin
 	tunMtu := flag.Int("mtu", 1400, "TUN interface MTU")
 	flag.Parse()
 
@@ -1110,75 +1128,206 @@ func main() {
 	var xrayCmd *exec.Cmd
 	var v2BridgeListener net.Listener
 	var v2DnsttCmds []*exec.Cmd
+	var v2Mu sync.RWMutex
+	var v2Targets []string
+	var v2Refreshing atomic.Bool
+	var v2ActiveConns atomic.Int32
+
+	spawnV2SlowDns := func() ([]*exec.Cmd, []string, error) {
+		var resList []string
+		for _, r := range strings.Split(*dns, ",") {
+			if t := strings.TrimSpace(r); t != "" {
+				resList = append(resList, t)
+			}
+		}
+		if len(resList) == 0 {
+			resList = []string{"1.1.1.1"}
+		}
+		if len(resList) == 1 && *sessions > 1 && !strings.HasPrefix(resList[0], "http") && !strings.HasPrefix(resList[0], "tls") && !strings.HasPrefix(resList[0], "dot") {
+			for _, extra := range []string{"1.1.1.1", "1.0.0.1", "8.8.8.8", "9.9.9.9", "8.8.4.4"} {
+				if extra != resList[0] {
+					resList = append(resList, extra)
+				}
+			}
+		}
+		count := *sessions
+		if count < 1 {
+			count = 1
+		}
+		if count > 8 {
+			count = 8
+		}
+		var cmds []*exec.Cmd
+		var targets []string
+		for i := 1; i <= count; i++ {
+			freeAddr, err := getFreeLocalAddr()
+			if err != nil {
+				continue
+			}
+			rVal := resList[(i-1)%len(resList)]
+			rFlag := "-udp"
+			switch {
+			case strings.HasPrefix(rVal, "https://"):
+				rFlag = "-doh"
+			case strings.HasPrefix(rVal, "tls://"), strings.HasPrefix(rVal, "dot://"):
+				rFlag = "-dot"
+				rVal = strings.TrimPrefix(strings.TrimPrefix(rVal, "tls://"), "dot://")
+				if !strings.Contains(rVal, ":") {
+					rVal += ":853"
+				}
+			case strings.HasPrefix(rVal, "tcp://"):
+				rFlag = "-tcp"
+				rVal = strings.TrimPrefix(rVal, "tcp://")
+				if !strings.Contains(rVal, ":") {
+					rVal += ":53"
+				}
+			default:
+				rVal = strings.TrimPrefix(rVal, "udp://")
+				if !strings.Contains(rVal, ":") {
+					rVal += ":53"
+				}
+			}
+			va := []string{rFlag, rVal, "-type", *dnsType, "-pubkey", *pubkey}
+			if *kcpWindow > 0 {
+				va = append(va, "-window", strconv.Itoa(*kcpWindow))
+			}
+			if *qnameLimit > 0 {
+				va = append(va, "-qname", strconv.Itoa(*qnameLimit))
+			}
+			if *edns0Limit > 0 {
+				va = append(va, "-edns0", strconv.Itoa(*edns0Limit))
+			}
+			va = append(va, *ns, freeAddr)
+			c := exec.Command(*dnsttBin, va...)
+			c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+			c.Stdout = os.Stderr
+			c.Stderr = os.Stderr
+			if err := c.Start(); err != nil {
+				continue
+			}
+			ready := false
+			for attempt := 0; attempt < 50; attempt++ {
+				tc, dialErr := net.DialTimeout("tcp", freeAddr, 100*time.Millisecond)
+				if dialErr == nil {
+					_ = tc.Close()
+					ready = true
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if !ready {
+				if c.Process != nil {
+					_ = c.Process.Kill()
+				}
+				log.Printf("[V2Ray] Sesi SlowDNS #%d (%s) gagal siap", i, rVal)
+				continue
+			}
+			cmds = append(cmds, c)
+			targets = append(targets, freeAddr)
+		}
+		if len(targets) == 0 {
+			return nil, nil, fmt.Errorf("semua port bridge SlowDNS gagal siap")
+		}
+		return cmds, targets, nil
+	}
+
+	refreshV2SlowDns := func(reason string) {
+		if *v2Bridge == "" || strings.TrimSpace(*ns) == "" {
+			return
+		}
+		if !v2Refreshing.CompareAndSwap(false, true) {
+			return
+		}
+		defer v2Refreshing.Store(false)
+		log.Printf("[Refresh] %s", reason)
+		newCmds, newTargets, err := spawnV2SlowDns()
+		if err != nil {
+			log.Printf("[Refresh] Gagal menyegarkan bridge V2Ray SlowDNS: %v", err)
+			return
+		}
+		v2Mu.Lock()
+		oldCmds := v2DnsttCmds
+		v2DnsttCmds = newCmds
+		v2Targets = newTargets
+		v2Mu.Unlock()
+		lastServerRxNs.Store(time.Now().UnixNano())
+		log.Printf("[Refresh] %d bridge V2Ray SlowDNS baru aktif!", len(newTargets))
+		go func(stale []*exec.Cmd) {
+			time.Sleep(2 * time.Second)
+			for _, c := range stale {
+				if c != nil && c.Process != nil {
+					_ = c.Process.Kill()
+				}
+			}
+		}(oldCmds)
+	}
 
 	if *xrayBin != "" && *xrayCfg != "" {
 		if *v2Bridge != "" && strings.TrimSpace(*ns) != "" && strings.TrimSpace(*pubkey) != "" {
-			var resList []string
-			for _, r := range strings.Split(*dns, ",") {
-				if t := strings.TrimSpace(r); t != "" { resList = append(resList, t) }
+			log.Printf("[V2Ray] Memulai %d bridge SlowDNS (%s)...", *sessions, *dnsType)
+			cmds, targets, err := spawnV2SlowDns()
+			if err != nil {
+				log.Fatalf("[V2Ray] Gagal memulai SlowDNS: %v", err)
 			}
-			if len(resList) == 0 { resList = []string{"8.8.8.8"} }
-			if len(resList) == 1 && *sessions > 1 && !strings.HasPrefix(resList[0], "http") && !strings.HasPrefix(resList[0], "tls") && !strings.HasPrefix(resList[0], "dot") {
-				for _, extra := range []string{"8.8.8.8", "9.9.9.9", "1.1.1.1", "8.8.4.4", "1.0.0.1", "208.67.222.222"} {
-					if extra != resList[0] { resList = append(resList, extra) }
-				}
-			}
-			var localTargets []string
-			for i := 1; i <= *sessions; i++ {
-				freeAddr, err := getFreeLocalAddr()
-				if err != nil { continue }
-				rVal := resList[(i-1)%len(resList)]
-				rFlag := "-udp"
-				switch {
-				case strings.HasPrefix(rVal, "https://"): rFlag = "-doh"
-				case strings.HasPrefix(rVal, "tls://"), strings.HasPrefix(rVal, "dot://"):
-					rFlag = "-dot"; rVal = strings.TrimPrefix(strings.TrimPrefix(rVal, "tls://"), "dot://")
-					if !strings.Contains(rVal, ":") { rVal += ":853" }
-				case strings.HasPrefix(rVal, "tcp://"):
-					rFlag = "-tcp"; rVal = strings.TrimPrefix(rVal, "tcp://")
-					if !strings.Contains(rVal, ":") { rVal += ":53" }
-				default:
-					rVal = strings.TrimPrefix(rVal, "udp://")
-					if !strings.Contains(rVal, ":") { rVal += ":53" }
-				}
-				va := []string{rFlag, rVal, "-type", *dnsType, "-pubkey", *pubkey}; if *kcpWindow > 0 { va = append(va, "-window", strconv.Itoa(*kcpWindow)) }; if *qnameLimit > 0 { va = append(va, "-qname", strconv.Itoa(*qnameLimit)) }; if *edns0Limit > 0 { va = append(va, "-edns0", strconv.Itoa(*edns0Limit)) }; va = append(va, *ns, freeAddr); c := exec.Command(*dnsttBin, va...)
-				c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-				c.Stdout = io.Discard; c.Stderr = io.Discard
-				if err := c.Start(); err == nil { v2DnsttCmds = append(v2DnsttCmds, c); localTargets = append(localTargets, freeAddr) }
-			}
-			if len(localTargets) == 0 { log.Fatalf("[V2Ray] Gagal memulai sesi SlowDNS") }
-			time.Sleep(1400 * time.Millisecond)
+			v2Mu.Lock()
+			v2DnsttCmds = cmds
+			v2Targets = targets
+			v2Mu.Unlock()
+			lastServerRxNs.Store(time.Now().UnixNano())
+
 			ln, err := net.Listen("tcp", *v2Bridge)
-			if err != nil { log.Fatalf("[V2Ray] Gagal membuka bridge %s: %v", *v2Bridge, err) }
+			if err != nil {
+				log.Fatalf("[V2Ray] Gagal membuka bridge %s: %v", *v2Bridge, err)
+			}
 			v2BridgeListener = ln
-			log.Printf("[V2Ray] SlowDNS aktif (%d sesi, %s) -> bridge %s", len(localTargets), *dnsType, *v2Bridge)
+			log.Printf("[V2Ray] SlowDNS terverifikasi (%d sesi, %s) -> bridge %s", len(targets), *dnsType, *v2Bridge)
 			var rrIdx atomic.Uint32
 			go func() {
 				for {
 					inConn, err := ln.Accept()
-					if err != nil { return }
+					if err != nil {
+						return
+					}
 					go func(src net.Conn) {
+						v2ActiveConns.Add(1)
+						defer v2ActiveConns.Add(-1)
 						defer src.Close()
-						if tc, ok := src.(*net.TCPConn); ok { _ = tc.SetNoDelay(true); _ = tc.SetReadBuffer(2097152); _ = tc.SetWriteBuffer(2097152) }
+						if tc, ok := src.(*net.TCPConn); ok {
+							_ = tc.SetNoDelay(true)
+							_ = tc.SetReadBuffer(2097152)
+							_ = tc.SetWriteBuffer(2097152)
+						}
+						v2Mu.RLock()
+						curTargets := append([]string(nil), v2Targets...)
+						v2Mu.RUnlock()
+						if len(curTargets) == 0 {
+							return
+						}
 						startIdx := int(rrIdx.Add(1) - 1)
 						var dst net.Conn
 						var dialErr error
-						for attempt := 0; attempt < len(localTargets); attempt++ {
-							target := localTargets[(startIdx+attempt)%len(localTargets)]
-							dst, dialErr = net.DialTimeout("tcp", target, 3*time.Second)
+						for attempt := 0; attempt < len(curTargets); attempt++ {
+							target := curTargets[(startIdx+attempt)%len(curTargets)]
+							dst, dialErr = net.DialTimeout("tcp", target, 4*time.Second)
 							if dialErr == nil {
 								break
 							}
 						}
 						if dst == nil {
+							go refreshV2SlowDns("Auto-Heal: port bridge V2Ray SlowDNS gagal diakses...")
 							return
 						}
 						defer dst.Close()
-						if tc, ok := dst.(*net.TCPConn); ok { _ = tc.SetNoDelay(true); _ = tc.SetReadBuffer(2097152); _ = tc.SetWriteBuffer(2097152) }
+						if tc, ok := dst.(*net.TCPConn); ok {
+							_ = tc.SetNoDelay(true)
+							_ = tc.SetReadBuffer(2097152)
+							_ = tc.SetWriteBuffer(2097152)
+						}
+						trackedDst := &rxTrackConn{Conn: dst}
 						var wg sync.WaitGroup
 						wg.Add(2)
-						go func() { defer wg.Done(); b := make([]byte, 262144); _, _ = io.CopyBuffer(dst, src, b) }()
-						go func() { defer wg.Done(); b := make([]byte, 262144); _, _ = io.CopyBuffer(src, dst, b) }()
+						go func() { defer wg.Done(); b := make([]byte, 262144); _, _ = io.CopyBuffer(trackedDst, src, b) }()
+						go func() { defer wg.Done(); b := make([]byte, 262144); _, _ = io.CopyBuffer(src, trackedDst, b) }()
 						wg.Wait()
 					}(inConn)
 				}
@@ -1253,12 +1402,17 @@ func main() {
 						defer c.Close()
 						line, _ := bufio.NewReader(c).ReadString('\n')
 						if strings.TrimSpace(line) == "REFRESH" {
-									if mgr == nil { os.Exit(0) }
-							if strings.TrimSpace(mgr.ns) != "" {
-						mgr.refresh("Menyegarkan port UDP SlowDNS & sesi SSH...")
-					} else {
-						mgr.refresh("Menyegarkan sesi SSH...")
-					}
+							if mgr == nil {
+								if *v2Bridge != "" && strings.TrimSpace(*ns) != "" {
+									refreshV2SlowDns("Menyegarkan bridge UDP V2Ray SlowDNS...")
+								} else {
+									os.Exit(0)
+								}
+							} else if strings.TrimSpace(mgr.ns) != "" {
+								mgr.refresh("Menyegarkan port UDP SlowDNS & sesi SSH...")
+							} else {
+								mgr.refresh("Menyegarkan sesi SSH...")
+							}
 						}
 					}(conn)
 				}
@@ -1296,7 +1450,7 @@ func main() {
 		}()
 	} else if mgr != nil {
 		go func() {
-			ticker := time.NewTicker(8 * time.Second)
+			ticker := time.NewTicker(12 * time.Second)
 			defer ticker.Stop()
 			stalledCount := 0
 			for range ticker.C {
@@ -1304,16 +1458,7 @@ func main() {
 					continue
 				}
 				lastRx := time.Unix(0, lastServerRxNs.Load())
-				idleDur := time.Since(lastRx)
-				if mgr.activeStreams.Load() > 0 && lastRx.UnixNano() > 0 && idleDur > 14*time.Second {
-					stalledCount++
-					if stalledCount >= 2 {
-						stalledCount = 0
-						mgr.refresh("Auto-Heal: trafik SlowDNS macet (RX stall), menyegarkan sesi...")
-					}
-					continue
-				}
-				if idleDur < 12*time.Second {
+				if lastRx.UnixNano() > 0 && time.Since(lastRx) < 15*time.Second {
 					stalledCount = 0
 					continue
 				}
@@ -1343,10 +1488,14 @@ func main() {
 						select {
 						case err := <-done:
 							if err != nil {
-								failMu.Lock(); anyFailed = true; failMu.Unlock()
+								failMu.Lock()
+								anyFailed = true
+								failMu.Unlock()
 							}
-						case <-time.After(6 * time.Second):
-							failMu.Lock(); anyFailed = true; failMu.Unlock()
+						case <-time.After(7 * time.Second):
+							failMu.Lock()
+							anyFailed = true
+							failMu.Unlock()
 						}
 					}(cl)
 				}
@@ -1372,18 +1521,18 @@ func main() {
 	if mgr != nil {
 		var err error
 		socksListener, err = net.Listen("tcp", *socksAddr)
-	if err != nil {
-		log.Fatalf("[SOCKS5] Gagal listen di %s: %v", *socksAddr, err)
-	}
-	go func() {
-		for {
-			conn, err := socksListener.Accept()
-			if err != nil {
-				return
-			}
-			go handleSocksConn(conn, mgr, cache, dialSem)
+		if err != nil {
+			log.Fatalf("[SOCKS5] Gagal listen di %s: %v", *socksAddr, err)
 		}
-	}()
+		go func() {
+			for {
+				conn, err := socksListener.Accept()
+				if err != nil {
+					return
+				}
+				go handleSocksConn(conn, mgr, cache, dialSem)
+			}
+		}()
 	}
 
 	var tunListener *net.UnixListener
@@ -1430,14 +1579,26 @@ func main() {
 	fmt.Println("READY_CONNECTED")
 
 	<-sigCh
-	if v2BridgeListener != nil { _ = v2BridgeListener.Close() }
-	for _, c := range v2DnsttCmds { if c != nil && c.Process != nil { _ = c.Process.Kill() } }
-	if socksListener != nil { _ = socksListener.Close() }
+	if v2BridgeListener != nil {
+		_ = v2BridgeListener.Close()
+	}
+	for _, c := range v2DnsttCmds {
+		if c != nil && c.Process != nil {
+			_ = c.Process.Kill()
+		}
+	}
+	if socksListener != nil {
+		_ = socksListener.Close()
+	}
 	procMu.Lock()
 	if tunCmd != nil && tunCmd.Process != nil {
 		_ = tunCmd.Process.Kill()
 	}
 	procMu.Unlock()
-	if xrayCmd != nil && xrayCmd.Process != nil { _ = xrayCmd.Process.Kill() }
-	if mgr != nil { mgr.closeAll() }
+	if xrayCmd != nil && xrayCmd.Process != nil {
+		_ = xrayCmd.Process.Kill()
+	}
+	if mgr != nil {
+		mgr.closeAll()
+	}
 }

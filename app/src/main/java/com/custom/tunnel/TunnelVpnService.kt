@@ -285,12 +285,8 @@ class TunnelVpnService : VpnService() {
                     } catch (_: Exception) {}
                 }
             }
-            val syncedTunMtu = if (config.ns.isNotEmpty()) {
-                if (effEdns0 in 1..600) 576 else 1280
-            } else {
-                vpnMtu
-            }
-            val effSessions = if (sdSessionsPref > 1) sdSessionsPref else config.sessions.coerceIn(1, 8)
+            val syncedTunMtu = if (config.ns.isNotEmpty() && effEdns0 in 1..600) 576 else vpnMtu
+            val effSessions = if (config.ns.isNotEmpty()) sdSessionsPref else 1
             val dns1 = appPrefs.getString("vpn_dns1", "8.8.8.8")?.trim().orEmpty().ifEmpty { "8.8.8.8" }
             val dns2 = appPrefs.getString("vpn_dns2", "1.1.1.1")?.trim().orEmpty().ifEmpty { "1.1.1.1" }
 
