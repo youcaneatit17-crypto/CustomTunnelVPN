@@ -232,9 +232,14 @@ class TunnelVpnService : VpnService() {
                         val h = config.dns.substringBefore(":").removePrefix("udp://").ifEmpty { "1.1.1.1" }
                         java.net.DatagramSocket().use { s -> s.soTimeout = 1200; val ip = java.net.InetAddress.getByName(h); val sz = if (effEdns0 > 0) effEdns0 else 1200; val q = byteArrayOf(0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 'n'.code.toByte(), 's'.code.toByte(), 0x00, 0x00, 0x10, 0x00, 0x01, 0x00, 0x00, 0x29, 0x04, (sz ushr 8).toByte(), sz.toByte(), 0x00, 0x00, 0x00, 0x00); s.send(java.net.DatagramPacket(q, q.size, ip, 53)) }
                         if (effEdns0 == 0) effEdns0 = 1200
-                        if (effQname == 0) effQname = 220
+                        if (effQname == 0) effQname = 232
                     } catch (_: Exception) {}
                 }
+            }
+            val syncedTunMtu = if (config.ns.isNotEmpty() && !appPrefs.contains("vpn_mtu")) {
+                680
+            } else {
+                vpnMtu
             }
             val effSessions = if (sdMultiLogin) sdSessionsPref else config.sessions.coerceIn(1, 8)
             val dns1 = appPrefs.getString("vpn_dns1", "8.8.8.8")?.trim().orEmpty().ifEmpty { "8.8.8.8" }
@@ -266,18 +271,18 @@ class TunnelVpnService : VpnService() {
                     arrayOf("$nativeDir/libsshcore.so", "-xraybin", "$nativeDir/libxray.so", "-xraycfg", cfgFile.absolutePath,
                         "-v2bridge", "127.0.0.1:$v2BridgePort", "-dnstt", "$nativeDir/libdnstt.so", "-dns", config.dns,
                         "-type", config.dnsType, "-ns", config.ns, "-pubkey", config.pubkey, "-sessions", effSessions.toString(), "-window", sdKcpWindow.toString(), "-qname", effQname.toString(), "-edns0", effEdns0.toString(), "-multilogin", if (sdMultiLogin) "true" else "false",
-                        "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName, "-mtu", vpnMtu.toString(),
+                        "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName, "-mtu", syncedTunMtu.toString(),
                         "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
                 } else {
                     arrayOf("$nativeDir/libsshcore.so", "-xraybin", "$nativeDir/libxray.so", "-xraycfg", cfgFile.absolutePath, "-tunbin", "$nativeDir/libtun2socks.so", "-tunsock", tunSockName,
-                        "-mtu", vpnMtu.toString(), "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
+                        "-mtu", syncedTunMtu.toString(), "-ctrlsock", controlSock, "-socks", "127.0.0.1:$localSocksPort")
                 }
             } else arrayOf(
                 "$nativeDir/libsshcore.so",
                 "-dnstt", "$nativeDir/libdnstt.so",
                 "-tunbin", "$nativeDir/libtun2socks.so",
                 "-tunsock", tunSockName,
-                    "-mtu", vpnMtu.toString(),
+                    "-mtu", syncedTunMtu.toString(),
                 "-ctrlsock", controlSock,
                 "-dns", config.dns,
                 "-type", config.dnsType,
@@ -341,7 +346,7 @@ class TunnelVpnService : VpnService() {
 
             val pfd = Builder().apply {
                 setSession("Custom Tunnel (${config.profileName})")
-                setMtu(vpnMtu)
+                setMtu(syncedTunMtu)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) { setMetered(false) }
                 addAddress("10.0.0.2", 24)
                 addRoute("0.0.0.0", 0)
@@ -411,7 +416,7 @@ class TunnelVpnService : VpnService() {
             updateState(STATE_CONNECTED)
             wasConnected = true
             updateNotification("Terhubung • ${config.profileName}")
-            TunnelLogger.log("TUN aktif (10.0.0.2/24, MTU $vpnMtu) -> SOCKS5 127.0.0.1:$localSocksPort", "#4ADE80")
+            TunnelLogger.log("TUN aktif (10.0.0.2/24, MTU $syncedTunMtu) -> SOCKS5 127.0.0.1:$localSocksPort", "#4ADE80")
             if (!isV2Ray) {
                 TunnelLogger.log("Relay UDPGW aktif -> 127.0.0.1:${config.udpgwPort.ifEmpty { "7300" }}", "#4ADE80")
             }
