@@ -93,7 +93,7 @@ txt = txt.replace(
 )
 txt = txt.replace(
     "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name) *DNSPacketConn {",
-    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string, edns0 int, qname int) *DNSPacketConn {\n\tsz := uint16(1200)\n\tif edns0 >= 512 && edns0 <= 1232 {\n\t\tsz = uint16(edns0)\n\t}\n\tif strings.EqualFold(strings.TrimSpace(dnsType), \"SMOOTH\") {\n\t\tinitPollDelay = 25 * time.Millisecond\n\t\tpollLimit = 64\n\t}",
+    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string, edns0 int, qname int) *DNSPacketConn {\n\tsz := uint16(1200)\n\tif edns0 >= 512 && edns0 <= 1232 {\n\t\tsz = uint16(edns0)\n\t}\n\tif strings.EqualFold(strings.TrimSpace(dnsType), \"SMOOTH\") {\n\t\tinitPollDelay = 10 * time.Millisecond\n\t\tpollLimit = 144\n\t}",
     1,
 )
 txt = txt.replace(
