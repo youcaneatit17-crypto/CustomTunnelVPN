@@ -1103,7 +1103,7 @@ func main() {
 	tunSock := flag.String("tunsock", "", "Abstract unix socket name to receive TUN fd")
 	ctrlSock := flag.String("ctrlsock", "", "Abstract unix socket name for control commands")
 	dns := flag.String("dns", "1.1.1.1", "DNS resolver")
-	dnsType := flag.String("type", "NULL", "DNS record type (MAX, NULL, AUTO, TXT, SVCB, HTTPS, DNSKEY)")
+	dnsType := flag.String("type", "NULL", "DNS record type (SMOOTH, MAX, NULL, AUTO, TXT, SVCB, HTTPS, DNSKEY)")
 	ns := flag.String("ns", "", "SlowDNS Nameserver")
 	pubkey := flag.String("pubkey", "", "SlowDNS Public Key")
 	sshAddr := flag.String("ssh", "127.0.0.1:22", "SSH Host:Port")

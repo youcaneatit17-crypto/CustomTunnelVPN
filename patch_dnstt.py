@@ -56,6 +56,7 @@ if tt_c.exists():
 cd_g = root / "dnstt-client" / "dns.go"
 if cd_g.exists():
     c = cd_g.read_text()
+    c = c.replace("const (", "var (", 1)
     c = re.sub(r"initPollDelay\s*=\s*[^\n]+", "initPollDelay = 5 * time.Millisecond", c, 1)
     c = re.sub(r"maxPollDelay\s*=\s*[^\n]+", "maxPollDelay = 1 * time.Second", c, 1)
     c = re.sub(r"pollLimit\s*=\s*\d+", "pollLimit = 256", c, 1)
@@ -92,7 +93,7 @@ txt = txt.replace(
 )
 txt = txt.replace(
     "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name) *DNSPacketConn {",
-    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string, edns0 int, qname int) *DNSPacketConn {\n\tsz := uint16(1200)\n\tif edns0 >= 512 && edns0 <= 1232 {\n\t\tsz = uint16(edns0)\n\t}",
+    "func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name, dnsType string, edns0 int, qname int) *DNSPacketConn {\n\tsz := uint16(1200)\n\tif edns0 >= 512 && edns0 <= 1232 {\n\t\tsz = uint16(edns0)\n\t}\n\tif strings.EqualFold(strings.TrimSpace(dnsType), \"SMOOTH\") {\n\t\tinitPollDelay = 25 * time.Millisecond\n\t\tpollLimit = 64\n\t}",
     1,
 )
 txt = txt.replace(
@@ -126,7 +127,9 @@ func clampDNSCapacity(base int, domain dns.Name, qname int) int {
 
 func parseDNSTypes(t string) []uint16 {
 \tswitch strings.ToUpper(strings.TrimSpace(t)) {
-\tcase "MAX":
+\tcase "SMOOTH":
+		return []uint16{dns.RRTypeHTTPS}
+	case "MAX":
 		return []uint16{dns.RRTypeNULL, dns.RRTypeHTTPS, dns.RRTypeSVCB, dns.RRTypeDNSKEY}
 	case "AUTO":
 \t\treturn []uint16{dns.RRTypeHTTPS, dns.RRTypeSVCB, dns.RRTypeDNSKEY, dns.RRTypeTXT}
