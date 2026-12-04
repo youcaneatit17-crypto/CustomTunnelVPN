@@ -45,8 +45,7 @@ txt = txt.replace(
 if "smuxConfig := smux.DefaultConfig()" in txt:
     txt = txt.replace(
         "smuxConfig := smux.DefaultConfig()",
-        "smuxConfig := smux.DefaultConfig()\n\tsmuxConfig.MaxStreamBuffer = 1048576\n\tsmuxConfig.MaxReceiveBuffer = 8388608
-	smuxConfig.Version = 2",
+        "smuxConfig := smux.DefaultConfig()\n\tsmuxConfig.MaxStreamBuffer = 1048576\n\tsmuxConfig.MaxReceiveBuffer = 8388608",
         1,
     )
 main_go.write_text(txt)
@@ -57,9 +56,9 @@ if tt_c.exists():
 cd_g = root / "dnstt-client" / "dns.go"
 if cd_g.exists():
     c = cd_g.read_text()
-    c = re.sub(r"initPollDelay\s*=\s*[^\n]+", "initPollDelay = 5 * time.Millisecond", c, 1)
+    c = re.sub(r"initPollDelay\s*=\s*[^\n]+", "initPollDelay = 15 * time.Millisecond", c, 1)
     c = re.sub(r"maxPollDelay\s*=\s*[^\n]+", "maxPollDelay = 1 * time.Second", c, 1)
-    c = re.sub(r"pollLimit\s*=\s*\d+", "pollLimit = 256", c, 1)
+    c = re.sub(r"pollLimit\s*=\s*\d+", "pollLimit = 128", c, 1)
     cd_g.write_text(c)
 
 
@@ -127,8 +126,6 @@ func clampDNSCapacity(base int, domain dns.Name, qname int) int {
 
 func parseDNSTypes(t string) []uint16 {
 \tswitch strings.ToUpper(strings.TrimSpace(t)) {
-\tcase "MAX":
-\t\treturn []uint16{dns.RRTypeNULL, dns.RRTypeHTTPS, dns.RRTypeSVCB, dns.RRTypeDNSKEY}
 \tcase "AUTO":
 \t\treturn []uint16{dns.RRTypeHTTPS, dns.RRTypeSVCB, dns.RRTypeDNSKEY, dns.RRTypeTXT}
 \tcase "TXT":
